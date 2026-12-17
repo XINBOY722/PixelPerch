@@ -5,6 +5,10 @@
 //! read by `notifications::listener`, new ones are picked out here and shown
 //! one after another. Where it slides from is `notifications.position` in
 //! config.toml (`top` or `bottom`), switching it off is `notifications.bubbles`.
+//!
+//! Its colours follow the dock's own theme (`cfg.active_theme()`), its icon is
+//! the app's own picture (`ui::app_icons`, a bell tile until it is read), and
+//! several messages from one app carry a count badge on that icon.
 
 use std::cell::{Cell, RefCell};
 use std::collections::{HashSet, VecDeque};
@@ -26,13 +30,13 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 use windows::core::{HSTRING, Interface, PCWSTR, Result, w};
 
-use crate::config::{BubblePos, Config, Rgba, Theme};
+use crate::config::{Backdrop, BubblePos, Config, Rgba, Theme};
 use crate::i18n::tr;
 use crate::layout::RectF;
 use crate::notifications::store::{NotifItem, is_muted};
 use crate::notifications::windows_settings::{self, Allowed};
 use crate::render::device::RenderDevice;
-use crate::ui::painter::{Painter, TextCache, TextStyle, draw_on};
+use crate::ui::painter::{Align, Painter, TextCache, TextStyle, draw_on};
 
 const CLASS: PCWSTR = w!("PixelPerchToast");
 const W_DIP: f32 = 380.0;
@@ -43,6 +47,8 @@ const SHOW_MS: u64 = 4500;
 const FRAME_MS: u32 = 15;
 const TIMER: usize = 1;
 const GLYPH_BELL: char = '\u{EA8F}';
+/// The dock's unread badge colour, for the count on the icon.
+const BADGE: Rgba = Rgba(0xE5, 0x39, 0x4B, 0xFF);
 
 thread_local! {
     static UI: RefCell<Option<Ui>> = const { RefCell::new(None) };
@@ -60,10 +66,50 @@ enum Phase {
     Out,
 }
 
+/// The dock's active theme, reduced to what the bubble paints with.
+#[derive(Clone, Copy)]
+struct Style {
+    tint: Rgba,
+    text: Rgba,
+    subtext: Rgba,
+    accent: Rgba,
+    /// Windows' transparency is on and the theme is glass: a see-through tint.
+    glass: bool,
+    /// Glass theme with Windows' transparency off: a dense tint, no blur.
+    dense: bool,
+}
+
+fn style_of(cfg: &Config) -> Style {
+    let t = cfg.active_theme();
+    let glass_theme = matches!(t.backdrop, Backdrop::Glass);
+    let see_through = glass_theme && crate::render::transparency_enabled();
+    Style { tint: t.tint, text: t.text, subtext: t.subtext, accent: t.accent, glass: see_through, dense: glass_theme && !see_through }
+}
+
+impl Style {
+    /// The card's fill: the dock's tint, kept readable (never more see-through
+    /// than about 75%).
+    fn fill(&self) -> Rgba {
+        if self.glass {
+            Rgba(self.tint.0, self.tint.1, self.tint.2, self.tint.3.max(0xC0))
+        } else if self.dense {
+            let c = crate::render::glass_tint(self.tint, false);
+            Rgba(c.0, c.1, c.2, c.3)
+        } else {
+            Rgba(self.tint.0, self.tint.1, self.tint.2, 0xFF)
+        }
+    }
+
+    fn outline(&self) -> Rgba {
+        Rgba(self.text.0, self.text.1, self.text.2, 0x26)
+    }
+}
+
 struct Now {
     item: NotifItem,
     phase: Phase,
     at: Instant,
+    style: Style,
 }
 
 struct Ui {
@@ -74,10 +120,9 @@ struct Ui {
     surface: CompositionDrawingSurface,
     text: TextCache,
     scale: f32,
-    accent: Rgba,
     pos: BubblePos,
     now: Option<Now>,
-    queue: VecDeque<(NotifItem, BubblePos, Rgba)>,
+    queue: VecDeque<(NotifItem, BubblePos, Style)>,
 }
 
 /// Creates the (hidden) bubble window. Call once on the UI thread, with a
@@ -143,7 +188,6 @@ fn create(dev: &RenderDevice) -> Result<()> {
             surface,
             text: TextCache::default(),
             scale,
-            accent: Rgba(0x2B, 0xE4, 0xEA, 0xFF),
             pos: BubblePos::Top,
             now: None,
             queue: VecDeque::new(),
@@ -204,28 +248,33 @@ impl Ui {
         }
     }
 
-    fn paint(&self, item: &NotifItem) {
-        let theme = Theme { text: Rgba(0xFF, 0xFF, 0xFF, 0xFF), subtext: Rgba(0xB4, 0xB4, 0xBC, 0xFF), accent: self.accent, ..Theme::default() };
+    /// How many messages from `item`'s app it stands for: itself plus those
+    /// still queued.
+    fn badge_of(&self, item: &NotifItem) -> usize {
+        1 + self.queue.iter().filter(|(i, _, _)| i.app == item.app).count()
+    }
+
+    fn paint(&self, item: &NotifItem, style: &Style, badge: usize) {
+        let theme = Theme { tint: style.tint, text: style.text, subtext: style.subtext, accent: style.accent, ..Theme::default() };
         let r = RectF { x: 0.0, y: 0.0, w: W_DIP, h: H_DIP };
-        let bg = Rgba(0x1B, 0x1B, 0x21, 0xF6);
         let res = draw_on(&self.surface, &self.dev.dwrite, &self.text, &theme, self.scale, |p| {
-            draw_card(p, r, item, theme.accent);
+            draw_card(p, r, item, style, badge);
         });
         if let Err(e) = res {
             crate::log::debug(&format!("toast draw failed: {e}"));
         }
     }
 
-    fn start(&mut self, item: NotifItem, pos: BubblePos, accent: Rgba) {
+    fn start(&mut self, item: NotifItem, pos: BubblePos, style: Style) {
         self.pos = pos;
-        self.accent = accent;
-        self.paint(&item);
+        let badge = self.badge_of(&item);
+        self.paint(&item, &style, badge);
         self.place(0.0);
         unsafe {
             let _ = ShowWindow(self.hwnd, SW_SHOWNOACTIVATE);
             SetTimer(Some(self.hwnd), TIMER, FRAME_MS, None);
         }
-        self.now = Some(Now { item, phase: Phase::In, at: Instant::now() });
+        self.now = Some(Now { item, phase: Phase::In, at: Instant::now(), style });
     }
 
     fn tick(&mut self) {
@@ -265,8 +314,8 @@ impl Ui {
             let _ = ShowWindow(self.hwnd, SW_HIDE);
         }
         self.now = None;
-        if let Some((item, pos, accent)) = self.queue.pop_front() {
-            self.start(item, pos, accent);
+        if let Some((item, pos, style)) = self.queue.pop_front() {
+            self.start(item, pos, style);
         }
     }
 }
@@ -293,18 +342,36 @@ fn work_area() -> RECT {
     }
 }
 
-fn draw_card(p: &mut Painter, r: RectF, item: &NotifItem, accent: Rgba) {
-    p.round_rect(r, 16.0, Rgba(0x1B, 0x1B, 0x21, 0xF6));
-    p.sheen(r, 16.0, Rgba(0xFF, 0xFF, 0xFF, 0xFF), 0x10);
-    p.round_rect_stroke(r, 16.0, 1.0, Rgba(0xFF, 0xFF, 0xFF, 0x24));
-    // The app's tile: its accent glow with a bell; no icon files are pulled.
+fn draw_card(p: &mut Painter, r: RectF, item: &NotifItem, style: &Style, badge: usize) {
+    // The dock's own colours: its glass tint, its text and accent colours.
+    p.round_rect(r, 16.0, style.fill());
+    p.sheen(r, 16.0, style.text, 0x12);
+    p.round_rect_stroke(r, 16.0, 1.0, style.outline());
+
+    // The app's own picture, or a bell tile until it is read (or if it has none).
     let tile = RectF { x: 14.0, y: (H_DIP - 44.0) / 2.0, w: 44.0, h: 44.0 };
-    p.round_rect(tile, 12.0, Rgba(accent.0, accent.1, accent.2, 0x33));
-    p.icon(GLYPH_BELL, tile, 20.0, accent);
+    match crate::ui::app_icons::get(&item.aumid) {
+        Some(bmp) => p.image(&bmp, tile, 12.0),
+        None => {
+            p.round_rect(tile, 12.0, Rgba(style.accent.0, style.accent.1, style.accent.2, 0x33));
+            p.icon(GLYPH_BELL, tile, 20.0, style.accent);
+        }
+    }
+    // Several messages from the same app: a count badge on the icon, in the
+    // dock's unread-badge red.
+    if badge > 1 {
+        let word = if badge > 9 { "9+".to_string() } else { badge.to_string() };
+        let st = TextStyle { size: 10.0, weight: 700, color: Rgba(0xFF, 0xFF, 0xFF, 0xFF), align: Align::Center, ..TextStyle::default() };
+        let w = (p.text_width(&word, &st).ceil() + 10.0).max(17.0);
+        let b = RectF { x: tile.x + tile.w - w / 2.0 - 3.0, y: tile.y - 5.0, w, h: 17.0 };
+        p.round_rect(b, 8.5, BADGE);
+        p.text(&word, b, &st);
+    }
+
     let x = tile.x + tile.w + 12.0;
     let w = W_DIP - x - 14.0;
     let app = if item.app.trim().is_empty() { tr("Notification") } else { item.app.trim() };
-    let title = TextStyle { size: 13.0, weight: 600, color: Rgba(0xFF, 0xFF, 0xFF, 0xFF), ..TextStyle::default() };
+    let title = TextStyle { size: 13.0, weight: 600, color: style.text, ..TextStyle::default() };
     p.text(app, RectF { x, y: 13.0, w, h: 20.0 }, &title);
     let first = item.body.lines().next().unwrap_or("").trim();
     let head = item.title.trim();
@@ -315,21 +382,40 @@ fn draw_card(p: &mut Painter, r: RectF, item: &NotifItem, accent: Rgba) {
         _ => String::new(),
     };
     if !line.is_empty() {
-        let sub = TextStyle { size: 12.5, color: Rgba(0xB4, 0xB4, 0xBC, 0xFF), ..TextStyle::default() };
+        let sub = TextStyle { size: 12.5, color: style.subtext, ..TextStyle::default() };
         p.text(&line, RectF { x, y: 35.0, w, h: 18.0 }, &sub);
     }
 }
 
 /// Shows `item` now, or queues it behind what is showing.
-pub fn push(item: NotifItem, pos: BubblePos, accent: Rgba) {
+fn push(item: NotifItem, pos: BubblePos, style: Style) {
     UI.with(|u| {
         let mut slot = u.borrow_mut();
         let Some(ui) = slot.as_mut() else { return };
         if ui.now.is_none() && ui.queue.is_empty() {
-            ui.start(item, pos, accent);
-        } else {
-            ui.queue.push_back((item, pos, accent));
+            ui.start(item, pos, style);
+            return;
         }
+        let same = ui.now.as_ref().is_some_and(|n| n.item.app == item.app);
+        ui.queue.push_back((item, pos, style));
+        if same {
+            // Another message from the same app: refresh the count badge.
+            let Some((it, st)) = ui.now.as_ref().map(|n| (n.item.clone(), n.style)) else { return };
+            let badge = ui.badge_of(&it);
+            ui.paint(&it, &st, badge);
+        }
+    });
+}
+
+/// The app's picture was just read: repaint the bubble if it is showing one
+/// of that app's messages.
+pub fn icon_ready(aumid: &str) {
+    UI.with(|u| {
+        let mut slot = u.borrow_mut();
+        let Some(ui) = slot.as_mut() else { return };
+        let Some((it, st)) = ui.now.as_ref().and_then(|n| (n.item.aumid == aumid).then(|| (n.item.clone(), n.style))) else { return };
+        let badge = ui.badge_of(&it);
+        ui.paint(&it, &st, badge);
     });
 }
 
@@ -359,9 +445,9 @@ pub fn on_notifications(items: &[NotifItem], cfg: &Config) {
     SEEN.with(|s| *s.borrow_mut() = items.iter().map(|i| i.id).collect());
     PRIMED.set(true);
     let pos = cfg.notifications.position;
-    let accent = cfg.active_theme().accent;
+    let style = style_of(cfg);
     for it in fresh {
-        push(it, pos, accent);
+        push(it, pos, style);
     }
 }
 
@@ -377,11 +463,15 @@ pub fn shutdown() {
     }
 }
 
-/// One made-up notification (`--test-notify`), to see the bubble without
-/// waiting for an app to send one.
+/// Three made-up notifications (`--test-notify`), to see the bubble, the
+/// queue and the count badge without waiting for an app to send something.
 pub fn demo(cfg: &Config) {
-    let item = NotifItem { id: 0, aumid: String::new(), app: "微信".into(), title: "张三".into(), body: "晚上一起吃饭吗？".into(), at_ms: 0 };
-    push(item, cfg.notifications.position, cfg.active_theme().accent);
+    let style = style_of(cfg);
+    let pos = cfg.notifications.position;
+    for (title, body) in [("张三", "晚上一起吃饭吗？"), ("李四", "文件收到啦"), ("项目群", "明天 10 点开会")] {
+        let item = NotifItem { id: 0, aumid: String::new(), app: "微信".into(), title: title.into(), body: body.into(), at_ms: 0 };
+        push(item, pos, style);
+    }
 }
 
 #[cfg(test)]
