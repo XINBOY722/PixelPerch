@@ -47,9 +47,15 @@ pub fn start(tx: EventSender) {
             let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
         }
         while let Ok(aumid) = asked.recv() {
-            let Some(source) = icon_source(&aumid) else { continue };
-            if let Ok((w, h, pixels)) = icon_pixels(&source, PX) {
-                tx.send(AppEvent::AppIcon { aumid, size: (w, h), pixels });
+            let Some(source) = icon_source(&aumid) else {
+                crate::notifications::debug_note(&format!("app-icons: no source for {aumid:?}"));
+                continue;
+            };
+            match icon_pixels(&source, PX) {
+                Ok((w, h, pixels)) => {
+                    tx.send(AppEvent::AppIcon { aumid, size: (w, h), pixels });
+                }
+                Err(e) => crate::notifications::debug_note(&format!("app-icons: {source:?} failed: {e}")),
             }
         }
     });

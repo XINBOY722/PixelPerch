@@ -54,22 +54,33 @@ badges.
 **WeChat (Weixin) never raises a Windows notification.** On Windows it only
 plays its message sound (and flashes its tray icon) when a message arrives in
 the background; it gives Windows neither a toast nor a balloon, so there is
-nothing for Windows' notification API to hand over. `src/notifications/weixin.rs`
+nothing for Windows' notification API to hand over. `src/notifications/sound.rs`
 therefore watches the default speakers' audio sessions through Core Audio: when
-`Weixin.exe` / `WeChat.exe` is actually sounding while WeChat is not the
-foreground app, the dock shows a bubble with WeChat's own icon and name and
-**New message** (a burst of sounds inside 1.6 s becomes one bubble with the
-count badge). WeChat does not tell Windows who wrote or what was said, so the
-card cannot show a sender or text. Tray-icon balloons (`Shell_NotifyIcon`
-`NIF_INFO`, used by Qt apps) are caught in `src/taskbar/tray/host.rs` and
-turned into the same bubble with the app's name, icon, title and text.
+a watched program (`notifications.sound_apps`, `weixin.exe` by default) is
+actually sounding while it is not the foreground app, the dock shows a bubble
+with WeChat's own icon and name and **New message** (a burst of sounds inside
+1.6 s becomes one bubble with the count badge). WeChat does not tell Windows
+who wrote or what was said, so the card cannot show a sender or text. Tray-icon
+balloons (`Shell_NotifyIcon` `NIF_INFO`, used by Qt apps) are caught in
+`src/taskbar/tray/host.rs` and turned into the same bubble with the app's name,
+icon, title and text.
+
+A **click on a bubble** brings its app forward: a window it already shows,
+then a left click on its tray icon (which opens apps like WeChat that live in
+the tray), then its program, or for AppUserModelIDs its `shell:AppsFolder`
+entry (`src/notifications/open.rs`; `pixelperch.exe --test-ping <exe>` shows
+a sound-bubble for a program to check the look and the click).
+
+**Bubble style** (`notifications.style`): `card` is the full card described
+above; `compact` is a single-line pill (app icon, `app · message`) that takes
+less room at the screen edge. Both follow the dock's theme.
 
 A few apps' notifications (Douyin, e.g.) leave `UserNotification::AppInfo`
 unimplemented (`E_NOTIMPL`): the listener reads such a notification field by
 field — whatever is missing falls back — so it still bubbles, with the generic
 name (**Notification**) and the bell tile, instead of being dropped. Set
 `NP_NOTIFY_DEBUG=1` in the environment or create `data\notify-debug.on` to log
-what Windows hands over, each balloon and each detected WeChat sound to
+what Windows hands over, each balloon and each detected message sound to
 `data\notify-debug.log`.
 
 Turning it on takes one step. Windows only lets an app read notifications when
@@ -95,6 +106,8 @@ Options live in `data\config.toml`:
     enabled = true        # read notifications at all
     bubbles = true        # show the sliding bubble (off: dock badges only)
     position = "top"      # "top" or "bottom" edge of the main screen
+    style = "card"        # "card" (full) or "compact" (one-line pill)
+    sound_apps = ["weixin.exe"]  # apps that only sound for a new message
     muted_apps = []       # app names that never bubble
     without_banners = false
 

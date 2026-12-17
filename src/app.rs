@@ -74,10 +74,11 @@ impl App {
         if let Some(dir) = std::env::current_exe().ok().and_then(|p| p.parent().map(|d| d.to_path_buf())) {
             crate::setup::tidy(&dir);
         }
-        crate::notifications::toast::init(&dev);
+        crate::notifications::toast::init(&dev, tx.clone());
         crate::ui::app_icons::start(tx.clone());
-        // WeChat only plays a sound for new messages; hear it and bubble.
-        crate::notifications::weixin::start(tx.clone());
+        // Programs that only sound for a new message (WeChat): hear them.
+        crate::notifications::sound::set_apps(&cfg.notifications.sound_apps);
+        crate::notifications::sound::start(tx.clone());
         let tray = Tray::add(hwnd, tray_visible(&cfg));
         let taskbar_created = unsafe { RegisterWindowMessageW(w!("TaskbarCreated")) };
 
@@ -114,6 +115,14 @@ impl App {
         if std::env::args().any(|a| a == "--test-notify") {
             crate::notifications::toast::demo(&app.cfg.current);
         }
+        // `pixelperch.exe --test-ping <exe>`: show the sound-based "New
+        // message" bubble for a program (e.g. WeChat), to check its icon,
+        // click and look without waiting for a real message.
+        if let Some(i) = std::env::args().position(|a| a == "--test-ping")
+            && let Some(exe) = std::env::args().nth(i + 1)
+        {
+            crate::notifications::toast::sound_ping(&exe, &app.cfg.current);
+        }
         Ok(app)
     }
 
@@ -133,7 +142,8 @@ impl App {
                 crate::notifications::toast::icon_ready(&aumid);
             }
             AppEvent::Balloon { exe, app, title, body } => crate::notifications::toast::balloon(&exe, &app, &title, &body, &self.cfg.current),
-            AppEvent::WeChatPing { exe } => crate::notifications::toast::wechat_ping(&exe, &self.cfg.current),
+            AppEvent::SoundPing { exe } => crate::notifications::toast::sound_ping(&exe, &self.cfg.current),
+            AppEvent::OpenApp { aumid } => crate::notifications::open::open_app(&aumid),
             AppEvent::AudioDeviceChanged => {
                 if let Some(a) = &mut self.audio {
                     a.rebind();
@@ -160,6 +170,7 @@ impl App {
         // their choice (otherwise the switch never turns the dock off).
         taskbar::sync(&self.cfg.current, &self.dev, &self.tx);
         crate::notifications::set_takes_balloons(self.cfg.current.notifications.enabled && self.cfg.current.notifications.bubbles);
+        crate::notifications::sound::set_apps(&self.cfg.current.notifications.sound_apps);
         if let Some(l) = &self.notifications {
             l.set_active(self.cfg.current.notifications.enabled);
         }

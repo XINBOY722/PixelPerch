@@ -3,7 +3,7 @@
 
 use std::ops::Range;
 
-use crate::config::{Rgba, BarApps, BatteryOpens, BubblePos, QuickButton, StartLogo, BarEdge, BarHide, BarMonitors, BarShape, BarSpeed, BarWidth, Config, FollowMode};
+use crate::config::{Rgba, BarApps, BatteryOpens, BubblePos, BubbleStyle, QuickButton, StartLogo, BarEdge, BarHide, BarMonitors, BarShape, BarSpeed, BarWidth, Config, FollowMode};
 use crate::i18n::Lang;
 use crate::window::hotkeys::Hotkey;
 
@@ -317,6 +317,19 @@ pub fn pages() -> Vec<Page> {
                         get: |c| match c.notifications.position {
                             BubblePos::Top => "top",
                             BubblePos::Bottom => "bottom",
+                        },
+                    },
+                ).apart(),
+                row(
+                    k!("Bubble style"),
+                    k!("A full card with the message, or a compact one-line pill"),
+                    Control::Choice {
+                        table: "notifications",
+                        key: "style",
+                        options: &[("card", k!("Full card")), ("compact", k!("Compact"))],
+                        get: |c| match c.notifications.style {
+                            BubbleStyle::Card => "card",
+                            BubbleStyle::Compact => "compact",
                         },
                     },
                 ).apart(),

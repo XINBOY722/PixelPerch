@@ -1,4 +1,5 @@
 A bubble slides in when a new notification arrives
+A full card with the message, or a compact one-line pill
 A thin strip at the end of the dock
 About
 Accent colour
@@ -13,6 +14,7 @@ Black
 Bottom
 Bottom of the screen
 Bubble position
+Bubble style
 Calm
 Can't replace the app
 Clipboard
@@ -20,6 +22,7 @@ Clock on the dock
 Close all windows
 Close window
 Colours of the dock
+Compact
 Counts an app's new notifications on its icon
 Data folder
 Desktop PCs only
@@ -31,6 +34,7 @@ Fit
 Fitted to its apps, or along the whole edge like Windows' taskbar
 Forest
 Frequent
+Full card
 Full over maximised windows
 Full width
 Gap from edge
