@@ -1,13 +1,5 @@
-pub mod app_icons;
-pub mod edit;
-pub mod field;
-pub mod hit;
-pub mod glide;
-pub mod hover;
-pub mod scroll;
-pub mod painter;
-pub mod tabs;
-pub mod textbox;
-pub mod brand;
+//! Drawing toolkit used by the dock.
+
 pub mod curves;
+pub mod painter;
 pub mod touch;

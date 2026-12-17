@@ -1393,10 +1393,11 @@ fn click(h: BarHit, tx: &EventSender, battery: BatteryOpens, quick_was_open: boo
         BarHit::Clock => send_keys(&[win, u16::from(b'N')]),
         BarHit::Desktop => send_keys(&[win, u16::from(b'D')]),
         BarHit::Mic => crate::controls::system::open(tray::MIC_SETTINGS),
-        BarHit::Battery | BarHit::Quick | BarHit::Sound => match battery {
-            BatteryOpens::Island => tx.send(AppEvent::OpenControls),
-            BatteryOpens::Windows => quick::toggle(quick_was_open),
-        },
+        BarHit::Battery | BarHit::Quick | BarHit::Sound => {
+            // Dock-only: no island to open, so always use Windows' controls.
+            let _ = battery;
+            quick::toggle(quick_was_open);
+        }
         BarHit::Task(_) | BarHit::More | BarHit::Tray(_) | BarHit::Chevron | BarHit::Lang | BarHit::Net => {}
     }
 }

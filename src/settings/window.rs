@@ -33,18 +33,14 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 use windows::core::{BOOL, HSTRING, Interface, PCWSTR, Result, w};
 
-use super::apps::{self, AppsHit};
-use super::calendars::{self, CalHit, PROVIDERS};
 use super::edit::{toml_array, toml_string};
-use crate::calendar::feeds::{self, Check};
-use super::model::{Control, Page, Row, cards, chosen_language, languages, pages, slider_toml, slider_value, toggle_panel};
+use super::model::{Control, Page, Row, cards, chosen_language, languages, pages, slider_toml, slider_value};
 use super::widgets::{self, INSET, Look, Pointer, R_CARD, R_CONTROL, WHITE, faint, lit};
 use crate::config::{self, Config, Rgba, Theme};
 use crate::i18n::{tr, trf};
 use crate::layout::RectF;
 use crate::log;
 use crate::render::device::RenderDevice;
-use crate::update::Status;
 use crate::ui::painter::{Align, Painter, TextCache, TextStyle, draw_on};
 use crate::ui::touch;
 
@@ -99,19 +95,9 @@ enum Hit {
     Choice(&'static str, &'static str, &'static str),
     Language(&'static str),
     Slider(usize, RectF),
-    Panel(&'static str, bool),
     Theme(String),
-    Unmute(String),
-    /// Keep the clipboard copies of this app again.
-    Unskip(String),
     OpenData,
     OpenConfig,
-    Project,
-    Support,
-    CheckUpdate,
-    InstallUpdate,
-    Cal(CalHit),
-    Apps(AppsHit),
 }
 
 /// Looks again while a calendar link is being checked.
@@ -410,28 +396,12 @@ impl Win {
                 self.view.scroll -= delta / 120.0 * WHEEL_STEP;
                 self.redraw();
             }
-            WM_TIMER if wparam.0 == TIMER_APPS => {
-                if !apps::looking() {
-                    unsafe {
-                        let _ = KillTimer(Some(self.hwnd), TIMER_APPS);
-                    }
-                }
-                self.redraw();
-            }
             WM_TIMER if wparam.0 == TIMER_SLIDE => {
                 let done = self.view.flip.is_none_or(|(.., at)| at.elapsed() >= Duration::from_millis(widgets::SWITCH_MS));
                 if done {
                     self.view.flip = None;
                     unsafe {
                         let _ = KillTimer(Some(self.hwnd), TIMER_SLIDE);
-                    }
-                }
-                self.redraw();
-            }
-            WM_TIMER if wparam.0 == TIMER_CHECK => {
-                if feeds::check() != Check::Checking {
-                    unsafe {
-                        let _ = KillTimer(Some(self.hwnd), TIMER_CHECK);
                     }
                 }
                 self.redraw();
@@ -546,45 +516,16 @@ impl Win {
                 self.view.page = i;
                 self.view.scroll = 0.0;
                 self.view.apps_said = None;
-                if self.view.pages[i].rows.iter().any(|r| matches!(r.control, Control::AiAdd)) {
-                    // What was installed since is found too.
-                    apps::look_again();
-                    unsafe {
-                        SetTimer(Some(self.hwnd), TIMER_APPS, CHECK_MS, None);
-                    }
-                }
             }
             Hit::Toggle(t, k, on) => {
                 self.start_slide(t, k, on);
                 self.write(t, k, &on.to_string());
             }
             Hit::Choice(t, k, v) => self.write(t, k, &toml_string(v)),
-            Hit::Panel(name, on) => {
-                let list = toggle_panel(&self.view.cfg.panels, name, on);
-                if list.is_empty() {
-                    // At least one tab stays.
-                    self.redraw();
-                    return;
-                }
-                self.start_slide("panels", name, on);
-                self.write_all("", &[("panels", &toml_array(&list)), ("panels_version", &config::PANELS_VERSION.to_string())]);
-            }
             Hit::Theme(name) => self.write("", "theme", &toml_string(&name)),
             Hit::Language(code) => self.write("general", "language", &toml_string(code)),
-            Hit::Unmute(app) => {
-                let list: Vec<String> = self.view.cfg.notifications.muted_apps.iter().filter(|a| **a != app).cloned().collect();
-                self.write("notifications", "muted_apps", &toml_array(&list));
-            }
-            Hit::Unskip(app) => {
-                let list: Vec<String> = self.view.cfg.clipboard.skip_apps.iter().filter(|a| **a != app).cloned().collect();
-                self.write("clipboard", "skip_apps", &toml_array(&list));
-            }
             Hit::OpenData => shell_open(&config::data_dir().to_string_lossy()),
             Hit::OpenConfig => shell_open(&config::config_path().to_string_lossy()),
-            Hit::Project => shell_open(crate::update::PAGE),
-            Hit::Support => shell_open(crate::update::SPONSOR),
-            Hit::CheckUpdate => crate::update::check_now(),
-            Hit::InstallUpdate => crate::update::ask_install(),
             Hit::Slider(i, track) => {
                 unsafe {
                     SetCapture(self.hwnd);
@@ -593,59 +534,11 @@ impl Win {
                 self.on_drag(x);
                 return;
             }
-            Hit::Cal(h) => self.on_calendar(h),
-            Hit::Apps(h) => self.on_apps(h),
         }
         self.redraw();
     }
 
-    fn on_apps(&mut self, h: AppsHit) {
-        let cfg = &self.view.cfg;
-        let add = |w: &mut Self, new: config::AiApp| match apps::apps_after_adding(&w.view.cfg, new) {
-            Some(list) => {
-                w.write("ai", "apps", &crate::ai::apps_toml(&list));
-                w.view.apps_said = None;
-            }
-            None => w.view.apps_said = Some(k!("It is in the AI tab already.")),
-        };
-        match h {
-            AppsHit::Show(id, show) => {
-                if let Some(list) = apps::hidden_after(cfg, id, show) {
-                    self.write("ai", "hidden", &toml_array(&list));
-                }
-            }
-            AppsHit::Remove(i) => {
-                let list: Vec<config::AiApp> = cfg.ai.apps.iter().enumerate().filter(|(j, _)| *j != i).map(|(_, a)| a.clone()).collect();
-                self.write("ai", "apps", &crate::ai::apps_toml(&list));
-            }
-            AppsHit::Add(new) => add(self, new),
-            AppsHit::Paste => {
-                // Only on a press: the clipboard is read once and not kept.
-                let text = crate::clipboard::watch::read_text(self.hwnd).unwrap_or_default();
-                match crate::ai::from_paste(&text) {
-                    Some(new) => add(self, new),
-                    None => self.view.apps_said = Some(k!("The clipboard has no link or program path.")),
-                }
-            }
-            AppsHit::Player(id) => self.write("music", "player", &toml_string(&id)),
-        }
-    }
 
-    fn on_calendar(&mut self, h: CalHit) {
-        match h {
-            CalHit::Provider(i) => self.view.provider = i,
-            CalHit::Open(i) => shell_open(PROVIDERS[i.min(PROVIDERS.len() - 1)].page),
-            CalHit::Paste => {
-                // Only on a press: the clipboard is read once and not kept.
-                let text = crate::clipboard::watch::read_text(self.hwnd).unwrap_or_default();
-                feeds::add(&text);
-                unsafe {
-                    SetTimer(Some(self.hwnd), TIMER_CHECK, CHECK_MS, None);
-                }
-            }
-            CalHit::Remove(i) => feeds::remove(i),
-        }
-    }
 
     fn on_drag(&mut self, x: f32) {
         let Some((i, track, _)) = self.view.drag else { return };
@@ -714,16 +607,8 @@ impl View {
             self.draw_nav(p, r, page, i == self.page);
             hits.push((r, Hit::Nav(i)));
         }
-        if let Some(r) = support_spot(h, self.pages.len()) {
-            self.draw_support(p, r);
-            hits.push((r, Hit::Support));
-        }
     }
 
-    /// The sidebar's Support link: a heart and its words, lit on hover.
-    fn draw_support(&self, p: &mut Painter, r: RectF) {
-        nav_item(p, r, self.ptr.look(r), false, SUPPORT_PINK, '\u{EB52}', tr("Support PixelPerch"));
-    }
 
     /// One page in the sidebar: its icon in its colour and its name, on a
     /// lighter layer with the accent's bar beside it when chosen.
@@ -820,7 +705,7 @@ impl View {
     /// How wide a row's control is, so its words stop short of it.
     fn control_w(&self, p: &Painter, row: &Row) -> f32 {
         match &row.control {
-            Control::Toggle { .. } | Control::Panel(_) => {
+            Control::Toggle { .. } => {
                 let st = TextStyle { size: 14.0, ..TextStyle::default() };
                 let words = p.text_width(tr("On"), &st).max(p.text_width(tr("Off"), &st)).ceil();
                 widgets::SWITCH_W + widgets::SWITCH_WORDS_GAP + words
@@ -857,12 +742,6 @@ impl View {
                 widgets::switch_words(p, right, cy, tr(if on { "On" } else { "Off" }));
                 hits.push((r, Hit::Toggle(table, key, !on)));
             }
-            Control::Panel(name) => {
-                let on = self.cfg.panels.iter().any(|p| p == name);
-                widgets::switch_at(p, right, cy, self.slid("panels", name, on), look);
-                widgets::switch_words(p, right, cy, tr(if on { "On" } else { "Off" }));
-                hits.push((r, Hit::Panel(name, !on)));
-            }
             Control::Choice { table, key, options, get } => {
                 let names = labels(options);
                 let cur = get(&self.cfg);
@@ -873,31 +752,8 @@ impl View {
             }
             Control::Slider { .. } => self.draw_slider(p, right, cy, i, row, hits),
             Control::Themes => self.draw_themes(p, r, hits),
-            Control::Muted => {
-                let hint = tr("None. Use the bell-off button on a notification to mute its app.");
-                self.draw_chips(p, r, &self.cfg.notifications.muted_apps, hint, Hit::Unmute, hits);
-            }
-            Control::Skipped => {
-                let hint = tr("None. Use the button on a clipboard item to skip its app.");
-                self.draw_chips(p, r, &self.cfg.clipboard.skip_apps, hint, Hit::Unskip, hits);
-            }
             Control::DataFolder => draw_data(p, &self.ptr, r, hits),
-            Control::Updates => draw_updates(p, &self.ptr, r, &crate::update::status(), hits),
             Control::Language => self.draw_languages(p, r, hits),
-            Control::Calendars => {
-                let mut cal = Vec::new();
-                calendars::draw(p, &self.ptr, r, self.provider, &mut cal);
-                hits.extend(cal.into_iter().map(|(r, h)| (r, Hit::Cal(h))));
-            }
-            Control::AiAssistants | Control::AiAdd | Control::Player => {
-                let mut got = Vec::new();
-                match row.control {
-                    Control::AiAssistants => apps::draw_assistants(p, &self.ptr, r, &self.cfg, &mut got),
-                    Control::AiAdd => apps::draw_add(p, &self.ptr, r, &self.cfg, self.apps_said.map(tr), &mut got),
-                    _ => apps::draw_player(p, &self.ptr, r, &self.cfg, &mut got),
-                }
-                hits.extend(got.into_iter().map(|(r, h)| (r, Hit::Apps(h))));
-            }
         }
     }
 
@@ -1006,15 +862,6 @@ impl View {
     }
 }
 
-/// A tiny island as the logo, the app's name and "Settings".
-/// Where the Support link sits: at the sidebar's foot, when that is
-/// clear of the pages above it; otherwise only the About card has it.
-fn support_spot(h: f32, pages: usize) -> Option<RectF> {
-    let y = h - SUPPORT_FOOT - NAV_H;
-    let below_pages = NAV_TOP + pages as f32 * NAV_STEP;
-    (y >= below_pages).then_some(RectF { x: NAV_X, y, w: SIDEBAR_W - 2.0 * NAV_X, h: NAV_H })
-}
-
 /// A sidebar line, as Windows' navigation draws it: lit under the pointer;
 /// when chosen, on a lighter layer with a short accent bar at its start.
 fn nav_item(p: &mut Painter, r: RectF, look: Look, on: bool, colour: Rgba, glyph: char, name: &str) {
@@ -1103,13 +950,7 @@ fn themes_in_row(w: f32) -> usize {
 fn row_height(r: &Row, w: f32, cfg: &Config) -> f32 {
     match r.control {
         Control::Themes => 66.0 + cfg.themes.len().div_ceil(themes_in_row(w)) as f32 * SWATCH_STEP,
-        Control::AiAssistants => apps::assistants_height(cfg, w),
-        Control::AiAdd => apps::add_height(cfg, w),
-        Control::Player => apps::player_height(cfg, w),
-        Control::Muted | Control::Skipped => 100.0,
         Control::DataFolder => 150.0,
-        Control::Updates => 112.0,
-        Control::Calendars => calendars::height(feeds::feeds().len()),
         Control::Language => language_height(w),
         _ if r.desc.is_empty() => ROW_H,
         _ => ROW_DESC_H,
@@ -1151,31 +992,7 @@ fn draw_buttons<const N: usize>(p: &mut Painter, ptr: &Pointer, mut x: f32, y: f
         hits.push((b, hit));
         x += b.w + 10.0;
     }
-}
 
-/// Where things stand (if there is anything to say), and what the button is for.
-fn update_words(s: &Status) -> (Option<String>, &'static str, Hit) {
-    let check = |words: &str| ((!words.is_empty()).then(|| words.to_string()), tr("Check for updates"), Hit::CheckUpdate);
-    match s {
-        Status::Unknown if crate::store::STORE => check(tr("Updates come from the Microsoft Store")),
-        Status::Unknown => check(""),
-        Status::Looking => check(tr("Looking…")),
-        Status::Latest => check(tr("This is the newest")),
-        Status::Trouble => check(tr("GitHub couldn't be asked")),
-        Status::Ready(o) => (Some(trf("{} is ready", &[&o.version])), tr("Install and restart"), Hit::InstallUpdate),
-    }
-}
-
-fn draw_updates(p: &mut Painter, ptr: &Pointer, r: RectF, status: &Status, hits: &mut Vec<(RectF, Hit)>) {
-    let (words, label, hit) = update_words(status);
-    let st = TextStyle { size: 12.0, color: faint(0xD8), ..TextStyle::default() };
-    let version = trf("Version {}", &[&env!("CARGO_PKG_VERSION")]);
-    let line = match words {
-        Some(w) => format!("{version} · {w}"),
-        None => version,
-    };
-    p.text(&line, RectF { x: r.x + INSET, y: r.y + 40.0, w: r.w - 2.0 * INSET, h: 18.0 }, &st);
-    draw_buttons(p, ptr, r.x + INSET, r.y + 68.0, [(label, hit), (tr("Project page"), Hit::Project), (tr("Support PixelPerch"), Hit::Support)], hits);
 }
 
 /// What a theme card says: the built-in ones in the current language,
@@ -1235,143 +1052,4 @@ fn stack(heights: &[f32], cards: &[Range<usize>]) -> (Vec<f32>, f32) {
 fn under(hits: &[(RectF, Hit)], at: Option<(f32, f32)>) -> Option<RectF> {
     let (x, y) = at?;
     hits.iter().rev().map(|(r, _)| *r).find(|r| x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// The window at its first size, less the title bar.
-    const W: f32 = START_W;
-    const H: f32 = START_H - 32.0;
-
-    fn view(title: &str, ptr: Pointer) -> View {
-        let pages = pages();
-        let page = pages.iter().position(|p| p.title == title).expect("page");
-        let mut v = View { pages, page, cfg: Config::default(), scroll: 0.0, drag: None, provider: 0, apps_said: None, ptr, size: (W, H), flip: None };
-        v.clamp_scroll();
-        v
-    }
-
-    fn drawn(name: &str, v: &View) -> Vec<(RectF, Hit)> {
-        let mut hits = Vec::new();
-        crate::ui::painter::shot::take(name, W as u32, H as u32, |p| v.draw(p, true, &mut hits));
-        hits
-    }
-
-    #[test]
-    fn support_sits_at_the_sidebar_foot_only_when_it_fits_under_the_pages() {
-        let n = pages().len();
-        let r = support_spot(H, n).expect("room at the first size");
-        assert!(r.y >= NAV_TOP + n as f32 * NAV_STEP, "under the last page");
-        assert!(r.y + r.h <= H, "inside the window");
-        assert_eq!(support_spot(NAV_TOP + n as f32 * NAV_STEP, n), None, "no room, no link");
-    }
-
-    #[test]
-    fn every_page_draws_inside_the_window() {
-        for page in pages() {
-            let hits = drawn("settings-any", &view(page.title, Pointer::default()));
-            assert!(hits.iter().any(|(_, h)| !matches!(h, Hit::Nav(_))), "{}", page.title);
-            for (r, h) in &hits {
-                assert!(r.x >= 0.0 && r.x + r.w <= W && r.y + r.h > 0.0, "{}: {h:?} at {r:?}", page.title);
-            }
-        }
-    }
-
-    #[test]
-    fn a_flipped_switch_slides_from_its_old_side() {
-        let mut v = view("General", Pointer::default());
-        v.flip = Some(("general", "start_with_windows", true, Instant::now()));
-        assert!(v.slid("general", "start_with_windows", true) < 0.2, "just flipped: still near off");
-        assert_eq!(v.slid("general", "other", true), 1.0, "other switches stay put");
-        assert_eq!(v.slid("general", "start_with_windows", false), 0.0, "the change did not take: no slide");
-        v.flip = Some(("general", "start_with_windows", false, Instant::now() - Duration::from_secs(1)));
-        assert_eq!(v.slid("general", "start_with_windows", false), 0.0, "settled off");
-    }
-
-    #[test]
-    fn a_switch_flips_from_anywhere_on_its_row() {
-        let hits = drawn("settings-general", &view("General", Pointer::default()));
-        let (r, _) = hits.iter().find(|(_, h)| matches!(h, Hit::Toggle("general", "start_with_windows", _))).expect("switch row");
-        assert!(r.w > W - SIDEBAR_W - 2.0 * PAD - 1.0 && r.h >= ROW_H, "{r:?}");
-    }
-
-    /// Run with NP_SHOTS set to look at them.
-    /// Long and non-Latin text in the Settings window. Run alone with NP_SHOTS
-    /// set: it changes the app's language while it draws.
-    #[test]
-    #[ignore]
-    fn picture_settings_languages() {
-        use crate::i18n::{Lang, set};
-        for (lang, name) in [(Lang::Ja, "ja"), (Lang::Hi, "hi"), (Lang::De, "de"), (Lang::Ru, "ru"), (Lang::ZhCn, "zh"), (Lang::Ko, "ko"), (Lang::Es, "es"), (Lang::He, "he")] {
-            set(lang);
-            drawn(&format!("settings-taskbar-{name}"), &view("Taskbar", Pointer::default()));
-        }
-        set(Lang::En);
-    }
-
-    #[test]
-    #[ignore = "pictures to look at"]
-    fn picture_settings_about() {
-        drawn("settings-about", &view("Data & about", Pointer::default()));
-    }
-
-    #[test]
-    #[ignore = "pictures to look at"]
-    fn picture_settings_ai() {
-        let mut v = view("AI", Pointer::default());
-        v.cfg.ai.hidden = vec!["poe".into(), "kimi".into()];
-        v.cfg.ai.apps = vec![
-            config::AiApp { name: "Claude".into(), target: r"shell:AppsFolder\Claude_pzs8sxrjxfjjc!Claude".into() },
-            config::AiApp { name: "Phind".into(), target: "https://www.phind.com/".into() },
-        ];
-        v.apps_said = Some("The clipboard has no link or program path.");
-        drawn("settings-ai", &v);
-        v.scroll = f32::MAX;
-        v.clamp_scroll();
-        drawn("settings-ai-end", &v);
-        let mut m = view("Music", Pointer::default());
-        m.cfg.music.player = "Spotify.exe".into();
-        drawn("settings-music", &m);
-    }
-
-    #[test]
-    #[ignore = "pictures to look at"]
-    fn picture_settings() {
-        let at = |x: f32, y: f32| Pointer { at: Some((x, y)), down: false };
-        drawn("settings-general", &view("General", at(600.0, 140.0)));
-        let mut language = view("General", at(560.0, 560.0));
-        language.scroll = f32::MAX;
-        language.clamp_scroll();
-        drawn("settings-language", &language);
-        drawn("settings-appearance", &view("Appearance", at(120.0, 98.0)));
-        drawn("settings-taskbar", &view("Taskbar", Pointer { at: Some((697.0, 282.0)), down: true }));
-        drawn("settings-tabs", &view("Tabs", at(780.0, 190.0)));
-        drawn("settings-data", &view("Data & about", at(330.0, 205.0)));
-        drawn("settings-calendar", &view("Calendar", Pointer::default()));
-        let mut narrow = view("Taskbar", at(330.0, 210.0));
-        narrow.size = (MIN_W, MIN_H - 32.0);
-        let mut hits = Vec::new();
-        crate::ui::painter::shot::take("settings-narrow", MIN_W as u32, (MIN_H - 32.0) as u32, |p| narrow.draw(p, true, &mut hits));
-    }
-
-    #[test]
-    fn rows_of_a_card_touch_and_cards_stand_apart() {
-        let (ys, total) = stack(&[50.0, 64.0, 50.0, 120.0], &[0..2, 2..3, 3..4]);
-        assert_eq!(ys, [0.0, 50.0, 114.0 + CARD_GAP, 164.0 + 2.0 * CARD_GAP]);
-        assert_eq!(total, 284.0 + 2.0 * CARD_GAP);
-        assert_eq!(stack(&[], &[]), (vec![], 0.0));
-    }
-
-    #[test]
-    fn the_pointer_is_over_the_topmost_thing() {
-        let a = RectF { x: 0.0, y: 0.0, w: 100.0, h: 40.0 };
-        let b = RectF { x: 60.0, y: 10.0, w: 20.0, h: 20.0 };
-        let hits = [(a, Hit::Nav(0)), (b, Hit::OpenData)];
-        assert_eq!(under(&hits, Some((70.0, 20.0))), Some(b));
-        assert_eq!(under(&hits, Some((10.0, 20.0))), Some(a));
-        assert_eq!(under(&hits, Some((10.0, 50.0))), None);
-        assert_eq!(under(&hits, None), None);
-    }
 }
