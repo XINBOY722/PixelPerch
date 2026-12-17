@@ -65,6 +65,27 @@ pub fn open(target: &str) {
     }
 }
 
+/// Opens Windows' Task Manager by its full System32 path (another file of
+/// the same name elsewhere can't win), asking Windows to elevate it if the
+/// plain open doesn't start it.
+pub fn open_task_manager() {
+    let path = system32("taskmgr.exe").unwrap_or_else(|| "taskmgr.exe".to_string());
+    unsafe {
+        let _ = AllowSetForegroundWindow(ASFW_ANY);
+        let h = ShellExecuteW(None, w!("open"), &HSTRING::from(&path), None, None, SW_SHOWNORMAL);
+        let code = h.0 as isize;
+        crate::log::debug(&format!("taskmgr: open {path} -> {code}"));
+        if code <= 32 {
+            let h = ShellExecuteW(None, w!("runas"), &HSTRING::from(&path), None, None, SW_SHOWNORMAL);
+            let code = h.0 as isize;
+            crate::log::debug(&format!("taskmgr: runas -> {code}"));
+            if code <= 32 {
+                let _ = std::process::Command::new(&path).spawn();
+            }
+        }
+    }
+}
+
 /// (percent, charging) from GetSystemPowerStatus fields; None without a battery.
 pub fn battery_from(flag: u8, percent: u8, ac_line: u8) -> Option<(u8, bool)> {
     if flag & NO_BATTERY != 0 || percent == UNKNOWN_PERCENT {

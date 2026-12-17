@@ -14,6 +14,7 @@ pub const NIF_MESSAGE: u32 = 0x1;
 pub const NIF_ICON: u32 = 0x2;
 pub const NIF_TIP: u32 = 0x4;
 pub const NIF_STATE: u32 = 0x8;
+pub const NIF_INFO: u32 = 0x10;
 pub const NIF_GUID: u32 = 0x20;
 
 pub const NIS_HIDDEN: u32 = 0x1;
@@ -32,6 +33,10 @@ pub struct TrayMsg {
     pub state_mask: u32,
     pub version: u32,
     pub guid: Option<u128>,
+    /// A balloon (`NIF_INFO`): its heading and text, what apps such as
+    /// WeChat show for a new message.
+    pub info_title: String,
+    pub info: String,
 }
 
 /// Which icon a message is about: its GUID when it has one, else its
@@ -77,6 +82,8 @@ pub fn parse_tray(bytes: &[u8]) -> Option<TrayMsg> {
         state_mask: field(OFF_STATE_MASK),
         version: field(OFF_VERSION),
         guid,
+        info_title: text_at(nid, OFF_INFO_TITLE, INFO_TITLE_CHARS),
+        info: text_at(nid, OFF_INFO, INFO_CHARS),
     })
 }
 
@@ -111,7 +118,11 @@ const OFF_TIP: usize = 24;
 const TIP_CHARS: usize = 128;
 const OFF_STATE: usize = 280;
 const OFF_STATE_MASK: usize = 284;
+const OFF_INFO: usize = 288;
+const INFO_CHARS: usize = 256;
 const OFF_VERSION: usize = 800;
+const OFF_INFO_TITLE: usize = 804;
+const INFO_TITLE_CHARS: usize = 64;
 const OFF_GUID: usize = 936;
 
 fn u32_at(b: &[u8], off: usize) -> Option<u32> {
@@ -177,6 +188,20 @@ pub(crate) mod tests {
         }
         b.truncate(8 + cb_size as usize);
         b
+    }
+
+    #[test]
+    fn parse_reads_a_balloons_heading_and_text() {
+        let mut b = nid(1, 956, NIF_INFO, 1, 2, 0, 0, "", 0, 0, 0, None);
+        let put_text = |b: &mut Vec<u8>, off: usize, s: &str| {
+            for (i, u) in s.encode_utf16().enumerate() {
+                b[8 + off + i * 2..8 + off + i * 2 + 2].copy_from_slice(&u.to_le_bytes());
+            }
+        };
+        put_text(&mut b, OFF_INFO, "张三: 在吗？");
+        put_text(&mut b, OFF_INFO_TITLE, "微信");
+        let m = parse_tray(&b).unwrap();
+        assert_eq!((m.flags & NIF_INFO, m.info.as_str(), m.info_title.as_str()), (NIF_INFO, "张三: 在吗？", "微信"));
     }
 
     #[test]

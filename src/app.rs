@@ -76,6 +76,8 @@ impl App {
         }
         crate::notifications::toast::init(&dev);
         crate::ui::app_icons::start(tx.clone());
+        // WeChat only plays a sound for new messages; hear it and bubble.
+        crate::notifications::weixin::start(tx.clone());
         let tray = Tray::add(hwnd, tray_visible(&cfg));
         let taskbar_created = unsafe { RegisterWindowMessageW(w!("TaskbarCreated")) };
 
@@ -103,6 +105,7 @@ impl App {
             mutex,
         };
         taskbar::sync(&app.cfg.current, &app.dev, &app.tx);
+        crate::notifications::set_takes_balloons(app.cfg.current.notifications.enabled && app.cfg.current.notifications.bubbles);
         if let Some(l) = &app.notifications {
             l.set_active(app.cfg.current.notifications.enabled);
         }
@@ -129,6 +132,8 @@ impl App {
                 crate::ui::app_icons::add(&self.dev, aumid.clone(), size, &pixels);
                 crate::notifications::toast::icon_ready(&aumid);
             }
+            AppEvent::Balloon { exe, app, title, body } => crate::notifications::toast::balloon(&exe, &app, &title, &body, &self.cfg.current),
+            AppEvent::WeChatPing { exe } => crate::notifications::toast::wechat_ping(&exe, &self.cfg.current),
             AppEvent::AudioDeviceChanged => {
                 if let Some(a) = &mut self.audio {
                     a.rebind();
@@ -154,6 +159,7 @@ impl App {
         // turn `taskbar.enabled` off at runtime, and the reload must keep
         // their choice (otherwise the switch never turns the dock off).
         taskbar::sync(&self.cfg.current, &self.dev, &self.tx);
+        crate::notifications::set_takes_balloons(self.cfg.current.notifications.enabled && self.cfg.current.notifications.bubbles);
         if let Some(l) = &self.notifications {
             l.set_active(self.cfg.current.notifications.enabled);
         }

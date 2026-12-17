@@ -55,6 +55,13 @@ pub enum AppEvent {
     NotificationAccess(bool),
     /// An app's picture, read for its notifications.
     AppIcon { aumid: String, size: (u32, u32), pixels: Vec<u8> },
+    /// A tray-icon balloon (`Shell_NotifyIcon` `NIF_INFO`), e.g. WeChat's
+    /// new-message notice. `exe` is the program that owns the tray icon,
+    /// `app` its tray tooltip (its usual display name, if any).
+    Balloon { exe: String, app: String, title: String, body: String },
+    /// WeChat's message sound was heard while WeChat was in the background
+    /// (it never pops anything up itself). `exe` is WeChat's program.
+    WeChatPing { exe: String },
     /// A command picked from the dock's own menu (as from the tray icon's).
     Run(crate::window::tray::TrayCommand),
     /// An app added, changed or removed a tray icon.

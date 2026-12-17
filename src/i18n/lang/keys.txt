@@ -70,6 +70,7 @@ Muted
 Network on the dock
 Network speed always shown
 Never
+New message
 Normal
 Not connected
 Not supported on this Windows build
@@ -169,6 +170,7 @@ Volume
 Volume with the wheel
 Volume, Wi-Fi and more in one click
 Wallpaper
+WeChat
 Where settings are kept, and the version
 Which screen edge it slides out from
 Wi-Fi

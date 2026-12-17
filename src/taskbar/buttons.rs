@@ -812,6 +812,7 @@ impl Host {
                 }
             }
             MenuCmd::Run(c) => self.tx.send(AppEvent::Run(c)),
+            MenuCmd::Start(exe) if exe == TASK_MANAGER_EXE => crate::controls::system::open_task_manager(),
             MenuCmd::Start(exe) => crate::controls::system::open(&exe),
             MenuCmd::SetAutohide(on) => self.save("autohide", if on { "true" } else { "false" }),
             MenuCmd::Language(hkl) => {

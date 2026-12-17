@@ -39,10 +39,10 @@ Changes are written to `data\config.toml` and take effect immediately.
 
 ## Notifications
 
-New Windows notifications (WeChat, Edge, any app that raises a toast) pop up
-as a small card that slides in from the top or the bottom edge of the main
-screen, stays about 4.5 seconds and leaves. A click does nothing: the bubble
-is transparent to the mouse and never takes focus.
+New Windows notifications (Edge, Outlook, WorkBuddy, any app that raises a
+toast) pop up as a small card that slides in from the top or the bottom edge
+of the main screen, stays about 4.5 seconds and leaves. A click does
+nothing: the bubble is transparent to the mouse and never takes focus.
 
 The card wears the dock's own theme: its glass tint, text and accent colours
 follow **Settings → Appearance**. The icon is the app's own picture (read from
@@ -51,13 +51,26 @@ ready, or when the app has none). Several messages from the same app carry a
 red count badge on that icon (`3`, `2`, `1`), the same red as the dock's unread
 badges.
 
-Some apps' notifications (WeChat among them) don't implement every field of
-Windows' `UserNotification` API: `AppInfo()` returns `E_NOTIMPL`, so Windows
-never says which app they came from. The listener reads such a notification
-field by field — whatever is missing falls back — so it still bubbles, with
-the generic name (**Notification**) and the bell tile, rather than being
-dropped. Set `NP_NOTIFY_DEBUG=1` in the environment to have the listener log
-what Windows hands over to `data\notify-debug.log`.
+**WeChat (Weixin) never raises a Windows notification.** On Windows it only
+plays its message sound (and flashes its tray icon) when a message arrives in
+the background; it gives Windows neither a toast nor a balloon, so there is
+nothing for Windows' notification API to hand over. `src/notifications/weixin.rs`
+therefore watches the default speakers' audio sessions through Core Audio: when
+`Weixin.exe` / `WeChat.exe` is actually sounding while WeChat is not the
+foreground app, the dock shows a bubble with WeChat's own icon and name and
+**New message** (a burst of sounds inside 1.6 s becomes one bubble with the
+count badge). WeChat does not tell Windows who wrote or what was said, so the
+card cannot show a sender or text. Tray-icon balloons (`Shell_NotifyIcon`
+`NIF_INFO`, used by Qt apps) are caught in `src/taskbar/tray/host.rs` and
+turned into the same bubble with the app's name, icon, title and text.
+
+A few apps' notifications (Douyin, e.g.) leave `UserNotification::AppInfo`
+unimplemented (`E_NOTIMPL`): the listener reads such a notification field by
+field — whatever is missing falls back — so it still bubbles, with the generic
+name (**Notification**) and the bell tile, instead of being dropped. Set
+`NP_NOTIFY_DEBUG=1` in the environment or create `data\notify-debug.on` to log
+what Windows hands over, each balloon and each detected WeChat sound to
+`data\notify-debug.log`.
 
 Turning it on takes one step. Windows only lets an app read notifications when
 it has a *package identity*; this build carries a small signed sparse package
@@ -110,7 +123,8 @@ the defaults. Only `taskbar.*`, `theme`, `themes`, `general.*` and
 - `src/settings/` — the small Settings window (general, appearance, taskbar,
   notifications, about).
 - `src/notifications/` — the Windows notification listener (`listener.rs`),
-  the badge store and the sliding bubble window (`toast.rs`).
+  the WeChat sound watcher (`weixin.rs`), the badge store and the sliding
+  bubble window (`toast.rs`).
 - `src/setup.rs` — the one-time notification setup: patch the exe's manifest,
   trust the package certificate, register the sparse package.
 - `src/{config,controls,events,layout,log,monitors,net,render,support,taskmgr,ui,window}/` —
