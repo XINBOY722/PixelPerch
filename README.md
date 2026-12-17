@@ -73,7 +73,22 @@ a sound-bubble for a program to check the look and the click).
 
 **Bubble style** (`notifications.style`): `card` is the full card described
 above; `compact` is a single-line pill (app icon, `app · message`) that takes
-less room at the screen edge. Both follow the dock's theme.
+less room at the screen edge. Both follow the dock's theme. **Settings →
+Notifications** exposes the style's measures like the dock's own style page:
+outer margin, and for both the full card and the compact pill its width,
+height, corner radius, padding, icon size and icon–text gap (`margin`,
+`card_width`, `card_height`, `card_radius`, `card_padding`, `card_icon`,
+`card_gap`, `compact_width`, `compact_height`, `compact_radius`,
+`compact_padding`, `compact_icon`, `compact_gap`). Changes apply to the next
+bubble.
+
+**Sound reminders** in **Settings → Notifications** are checkable chips for
+apps that only play a sound for a new message — WeChat, QQ, TIM, WeCom,
+DingTalk and Feishu. A chip adds or removes that program's file name
+(`weixin.exe`, `qq.exe`, …) from `notifications.sound_apps`; chips for apps
+that already raise Windows notifications can stay off so they don't bubble
+twice. Programs not on the chip list can still be added by hand to
+`sound_apps` in `data\config.toml`.
 
 A few apps' notifications (Douyin, e.g.) leave `UserNotification::AppInfo`
 unimplemented (`E_NOTIMPL`): the listener reads such a notification field by
@@ -110,6 +125,21 @@ Options live in `data\config.toml`:
     sound_apps = ["weixin.exe"]  # apps that only sound for a new message
     muted_apps = []       # app names that never bubble
     without_banners = false
+    margin = 10           # from the screen edge
+    # full card, then compact pill (DIPs): width, height, corner, padding,
+    # icon size, icon–text gap
+    card_width = 380
+    card_height = 76
+    card_radius = 16
+    card_padding = 14
+    card_icon = 44
+    card_gap = 12
+    compact_width = 292
+    compact_height = 46
+    compact_radius = 23
+    compact_padding = 10
+    compact_icon = 26
+    compact_gap = 9
 
 The bubble sits inside the screen's work area, so a `bottom` bubble is drawn
 above the dock (or above Windows' taskbar). Muted apps, notifications turned

@@ -100,6 +100,8 @@ enum Hit {
     OpenConfig,
     EnableNotifications,
     OpenNotificationSettings,
+    /// A sound-reminder chip: the program's file name.
+    SoundApp(&'static str),
 }
 
 /// Looks again while a calendar link is being checked.
@@ -539,6 +541,16 @@ impl Win {
                 }
             }
             Hit::OpenNotificationSettings => shell_open("ms-settings:privacy-notifications"),
+            Hit::SoundApp(file) => {
+                let mut list = self.view.cfg.notifications.sound_apps.clone();
+                if let Some(i) = list.iter().position(|a| a.eq_ignore_ascii_case(file)) {
+                    list.remove(i);
+                } else {
+                    list.push(file.to_string());
+                }
+                let value = toml_array(&list);
+                self.write("notifications", "sound_apps", &value);
+            }
             Hit::Slider(i, track) => {
                 unsafe {
                     SetCapture(self.hwnd);
@@ -745,8 +757,8 @@ impl View {
     fn draw_row(&self, p: &mut Painter, r: RectF, i: usize, row: &Row, hits: &mut Vec<(RectF, Hit)>) {
         // A switch's whole card is pressed to flip it, so the whole card lights up.
         let look = if row.control.flips() { self.ptr.look(r) } else { Look::Idle };
-        // The notification block draws its own head and description.
-        if !matches!(row.control, Control::NotificationAccess) {
+        // The notification blocks draw their own head and description.
+        if !matches!(row.control, Control::NotificationAccess | Control::SoundApps) {
             self.draw_label(p, r, row);
         }
         let cy = r.y + r.h / 2.0;
@@ -771,6 +783,7 @@ impl View {
             Control::DataFolder => draw_data(p, &self.ptr, r, hits),
             Control::Language => self.draw_languages(p, r, hits),
             Control::NotificationAccess => self.draw_notification_access(p, r, hits),
+            Control::SoundApps => self.draw_sound_apps(p, r, hits),
         }
     }
 
@@ -898,6 +911,46 @@ impl View {
         }
     }
 
+    /// The sound-reminder card: each program is a checkable chip.
+    fn draw_sound_apps(&self, p: &mut Painter, r: RectF, hits: &mut Vec<(RectF, Hit)>) {
+        let title = TextStyle { size: 14.0, color: WHITE, ..TextStyle::default() };
+        let head = tr(k!("Sound reminders"));
+        p.text(head, RectF { x: r.x + INSET, y: r.y + 12.0, w: r.w - 2.0 * INSET, h: 20.0 }, &title);
+        let d = TextStyle { size: 12.0, color: faint(0xA8), ellipsis: false, ..TextStyle::default() };
+        let desc = tr(k!("Apps that only play a sound for a new message: their sound becomes a bubble (sender and text aren't available). Skip apps that already raise Windows notifications."));
+        p.text(desc, RectF { x: r.x + INSET, y: r.y + 34.0, w: r.w - 2.0 * INSET, h: 40.0 }, &d);
+        let cols = sound_apps_cols(r.w);
+        let list = &self.cfg.notifications.sound_apps;
+        let st_on = TextStyle { size: 12.5, color: WHITE, ..TextStyle::default() };
+        let st_off = TextStyle { size: 12.5, color: faint(0xC0), ..TextStyle::default() };
+        for (i, (name, file)) in super::model::sound_apps_presets().into_iter().enumerate() {
+            let col = i % cols;
+            let row = i / cols;
+            let x = r.x + INSET + col as f32 * (CHIP_W + CHIP_GAP);
+            let y = r.y + SOUND_TOP + row as f32 * (CHIP_H + CHIP_GAP);
+            let chip = RectF { x, y, w: CHIP_W, h: CHIP_H };
+            let on = list.iter().any(|a| a.eq_ignore_ascii_case(file));
+            let look = self.ptr.look(chip);
+            let fill = match (on, look) {
+                (true, Look::Hover | Look::Pressed) => faint(0x3A),
+                (true, _) => faint(0x28),
+                (false, Look::Hover | Look::Pressed) => faint(0x18),
+                (false, _) => faint(0x0A),
+            };
+            p.round_rect(chip, CHIP_H / 2.0, fill);
+            p.round_rect_stroke(chip, CHIP_H / 2.0, 1.0, faint(if on { 0x66 } else { 0x22 }));
+            let dot = RectF { x: chip.x + 11.0, y: chip.y + (CHIP_H - 14.0) / 2.0, w: 14.0, h: 14.0 };
+            if on {
+                p.round_rect(dot, 7.0, WHITE);
+                p.icon('\u{E73E}', dot, 9.0, Rgba(0x1C, 0x1C, 0x22, 0xFF));
+            } else {
+                p.round_rect_stroke(dot, 7.0, 1.2, faint(0x55));
+            }
+            p.text(tr(name), RectF { x: chip.x + 31.0, y: chip.y + (CHIP_H - 18.0) / 2.0, w: CHIP_W - 38.0, h: 18.0 }, if on { &st_on } else { &st_off });
+            hits.push((chip, Hit::SoundApp(file)));
+        }
+    }
+
     fn slider_of(&self, i: usize) -> Option<(&'static str, &'static str, f32, f32, f32)> {
         match self.pages[self.page].rows.get(i)?.control {
             Control::Slider { table, key, min, max, step, .. } => Some((table, key, min, max, step)),
@@ -977,6 +1030,21 @@ const LANG_H: f32 = 42.0;
 const LANG_GAP: f32 = 10.0;
 const LANG_STEP: f32 = LANG_H + LANG_GAP;
 
+/// Sound-reminder chips: where the first starts under the block's head,
+/// their size and the gap between them.
+const SOUND_TOP: f32 = 82.0;
+const CHIP_W: f32 = 118.0;
+const CHIP_H: f32 = 34.0;
+const CHIP_GAP: f32 = 8.0;
+
+fn sound_apps_cols(w: f32) -> usize {
+    ((w - 2.0 * INSET + CHIP_GAP) / (CHIP_W + CHIP_GAP)).max(1.0) as usize
+}
+
+fn sound_apps_height(w: f32) -> f32 {
+    SOUND_TOP + super::model::sound_apps_presets().len().div_ceil(sound_apps_cols(w)) as f32 * (CHIP_H + CHIP_GAP) - CHIP_GAP + 16.0
+}
+
 fn languages_in_row(w: f32) -> usize {
     ((w - 2.0 * INSET + LANG_GAP) / (LANG_W + LANG_GAP)).max(1.0) as usize
 }
@@ -997,6 +1065,7 @@ fn row_height(r: &Row, w: f32, cfg: &Config) -> f32 {
         Control::DataFolder => 150.0,
         Control::Language => language_height(w),
         Control::NotificationAccess => 126.0,
+        Control::SoundApps => sound_apps_height(w),
         _ if r.desc.is_empty() => ROW_H,
         _ => ROW_DESC_H,
     }
