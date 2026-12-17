@@ -43,12 +43,19 @@ pub fn load_startup_config() -> (Config, Option<config::ConfigError>) {
         Ok(c) => (c, None),
         Err(e) => (Config::default(), Some(e)),
     };
-    // This build is the dock: it must always show the dock, even with an
-    // empty or default config (where `taskbar.enabled` used to default off).
-    if !cfg.taskbar.preview {
+    // This build is the dock: with nothing said about `taskbar.enabled` in
+    // config.toml it shows the dock by default. Once the user has made a
+    // choice (Settings' "Use PixelPerch's taskbar" switch, or the tray's
+    // "Show Windows taskbar"), that explicit `enabled` is respected.
+    if !cfg.taskbar.preview && !names_taskbar_enabled(&text) {
         cfg.taskbar.enabled = true;
     }
     (cfg, err)
+}
+
+/// Whether `config.toml` sets `taskbar.enabled` itself (true or false).
+fn names_taskbar_enabled(text: &str) -> bool {
+    text.parse::<toml::Value>().ok().and_then(|v| v.get("taskbar")?.get("enabled").map(|_| ())).is_some()
 }
 
 fn read_config_text() -> String {
@@ -126,10 +133,9 @@ impl App {
             self.on_event(AppEvent::ConfigError(e));
             return;
         }
-        // Keep the dock on after a reload, as at startup.
-        if !self.cfg.current.taskbar.preview {
-            self.cfg.current.taskbar.enabled = true;
-        }
+        // No forcing here: the Settings window and the tray are allowed to
+        // turn `taskbar.enabled` off at runtime, and the reload must keep
+        // their choice (otherwise the switch never turns the dock off).
         taskbar::sync(&self.cfg.current, &self.dev, &self.tx);
         if let Some(l) = &self.notifications {
             l.set_active(self.cfg.current.notifications.enabled);
@@ -158,7 +164,7 @@ impl App {
                 self.quit();
             },
             TrayCommand::ShowWindowsTaskbar => match crate::settings::edit::save_key("taskbar", "enabled", "false") {
-                Ok(cfg) => taskbar::sync(&cfg, &self.dev, &self.tx),
+                Ok(_) => self.reload_config(),
                 Err(e) => log::debug(&format!("taskbar off failed: {e}")),
             },
             TrayCommand::OpenSettings => self.open_settings(),
