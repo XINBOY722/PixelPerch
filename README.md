@@ -1,11 +1,13 @@
 # PixelPerch — Dock-only build
 
 A minimal Windows 11 taskbar ("the dock") in Rust. This is a slimmed-down
-version of PixelPerch: on screen it shows **only the dock**. The Dynamic-Island
-notch, all of its tabs (music, calendar, search, notes, to-do, widgets,
-wallpapers, tools, shelf, screen time, clipboard, task manager, notifications,
-Quick Controls), the popups, the file preview, the installer and the updater
-have all been removed. A small **Settings window** is kept so the dock and the
+version of PixelPerch: on screen it shows **only the dock**, plus one small
+**notification bubble** that slides in from the top or bottom edge when a new
+Windows notification arrives. The Dynamic-Island notch and all of its tabs
+(music, calendar, search, notes, to-do, widgets, wallpapers, tools, shelf,
+screen time, clipboard, task manager, Quick Controls), the settings panels,
+the file preview, the installer and the updater have all been removed. A small
+**Settings window** is kept so the dock, the notification bubble and the
 general options can still be configured — see below.
 
 ## Run
@@ -29,10 +31,49 @@ To look at the dock without hiding Windows' taskbar, put this in
 ## Settings
 
 Open the Settings window with `pixelperch.exe --settings`, or choose
-**Settings** from the tray icon / dock right-click menu. It has four pages:
+**Settings** from the tray icon / dock right-click menu. It has five pages:
 **General** (start with Windows, tray icon, language), **Appearance** (theme,
-accent colour, opacity), **Taskbar** (all dock options), and **About**. Changes
-are written to `data\config.toml` and take effect immediately.
+accent colour, opacity), **Taskbar** (all dock options), **Notifications**
+(message bubble on/off, top or bottom edge, Windows access), and **About**.
+Changes are written to `data\config.toml` and take effect immediately.
+
+## Notifications
+
+New Windows notifications (WeChat, Edge, any app that raises a toast) pop up
+as a small card that slides in from the top or the bottom edge of the main
+screen, stays about 4.5 seconds and leaves. A click does nothing: the bubble
+is transparent to the mouse and never takes focus.
+
+Turning it on takes one step. Windows only lets an app read notifications when
+it has a *package identity*; this build carries a small signed sparse package
+(`package\pixelperch.msix`) for that. Open **Settings → Notifications** and
+click **Enable message bubbles**:
+
+1. the exe patches its own manifest to the package's name and swaps itself
+   in place;
+2. Windows asks once for administrator permission (the package's certificate
+   goes into the machine's trusted people store);
+3. the sparse package is registered for the exe's folder, and the app
+   restarts itself.
+
+Windows may then ask, or need, *Settings → System → Notifications → Allow
+notifications to access your notifications* for PixelPerch; the same page has
+an **Open Windows notification settings** button. `pixelperch.exe --test-notify`
+shows one made-up bubble, to check the look and the position quickly.
+
+Options live in `data\config.toml`:
+
+    [notifications]
+    enabled = true        # read notifications at all
+    bubbles = true        # show the sliding bubble (off: dock badges only)
+    position = "top"      # "top" or "bottom" edge of the main screen
+    muted_apps = []       # app names that never bubble
+    without_banners = false
+
+The bubble sits inside the screen's work area, so a `bottom` bubble is drawn
+above the dock (or above Windows' taskbar). Muted apps, notifications turned
+off in Windows, and banners turned off in Windows (unless `without_banners`)
+are filtered out the same way the full build's popups were.
 
 ## Tray menu
 
@@ -42,8 +83,8 @@ taskbar**, **Restart** and **Quit**.
 ## Configuration
 
 `data\config.toml` next to the exe. All keys are optional; an empty file uses
-the defaults. Only `taskbar.*`, `theme`, `themes` and `general.*` affect this
-build. Edits are picked up while it runs.
+the defaults. Only `taskbar.*`, `theme`, `themes`, `general.*` and
+`notifications.*` affect this build. Edits are picked up while it runs.
 
 ## Source layout
 
@@ -52,9 +93,15 @@ build. Edits are picked up while it runs.
 - `src/app.rs` — the minimal host: config, render device, event pumps, tray,
   and the message forwarding the dock needs.
 - `src/settings/` — the small Settings window (general, appearance, taskbar,
-  about).
-- `src/{config,controls,events,layout,log,monitors,net,notifications,render,support,taskmgr,ui,window}/` —
+  notifications, about).
+- `src/notifications/` — the Windows notification listener (`listener.rs`),
+  the badge store and the sliding bubble window (`toast.rs`).
+- `src/setup.rs` — the one-time notification setup: patch the exe's manifest,
+  trust the package certificate, register the sparse package.
+- `src/{config,controls,events,layout,log,monitors,net,render,support,taskmgr,ui,window}/` —
   the small shared pieces the dock depends on.
+- `package/` — the signed sparse package (msix, certificate, manifest, logos)
+  embedded in the exe for notification access.
 - `res/` — the app icon and manifest.
 
 ## Packaging the exe

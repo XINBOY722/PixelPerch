@@ -3,7 +3,7 @@
 
 use std::ops::Range;
 
-use crate::config::{Rgba, BarApps, BatteryOpens, QuickButton, StartLogo, BarEdge, BarHide, BarMonitors, BarShape, BarSpeed, BarWidth, Config, FollowMode};
+use crate::config::{Rgba, BarApps, BatteryOpens, BubblePos, QuickButton, StartLogo, BarEdge, BarHide, BarMonitors, BarShape, BarSpeed, BarWidth, Config, FollowMode};
 use crate::i18n::Lang;
 use crate::window::hotkeys::Hotkey;
 
@@ -22,6 +22,9 @@ pub enum Control {
     DataFolder,
     /// The languages as chips (`general.language`).
     Language,
+    /// Where message bubbles slide out from, plus the Windows access state
+    /// and the button that sets notification access up.
+    NotificationAccess,
 }
 
 pub struct Row {
@@ -47,7 +50,7 @@ impl Control {
 
     /// Shows more than one line of things, so it has a card to itself.
     pub fn is_block(&self) -> bool {
-        matches!(self, Control::Themes | Control::DataFolder | Control::Language)
+        matches!(self, Control::Themes | Control::DataFolder | Control::Language | Control::NotificationAccess)
     }
 }
 
@@ -291,6 +294,33 @@ pub fn pages() -> Vec<Page> {
                 row(k!("Size"), k!("How thick the dock is"), slider("taskbar", "height", 32.0, 72.0, 2.0, "", |c| c.taskbar.height_dip())),
                 row(k!("Icon size"), k!("How large the app icons are"), slider("taskbar", "icons", 100.0, 150.0, 10.0, "%", |c| c.taskbar.icons.clamp(100.0, 150.0))),
                 row(k!("Gap from edge"), k!("Space between an island dock and the screen edge"), slider("taskbar", "gap", 0.0, 24.0, 1.0, "", |c| c.taskbar.gap.clamp(0.0, 24.0))),
+            ],
+        },
+        Page {
+            title: k!("Notifications"),
+            glyph: '\u{EA8F}',
+            subtitle: k!("Message bubbles at the screen edge"),
+            colour: Rgba(0xF2, 0x8C, 0x28, 0xFF),
+            rows: vec![
+                row(
+                    k!("Show message bubbles"),
+                    k!("A bubble slides in when a new notification arrives"),
+                    toggle("notifications", "bubbles", |c| c.notifications.bubbles),
+                ).apart(),
+                row(
+                    k!("Bubble position"),
+                    k!("Which screen edge it slides out from"),
+                    Control::Choice {
+                        table: "notifications",
+                        key: "position",
+                        options: &[("top", k!("Top of the screen")), ("bottom", k!("Bottom of the screen"))],
+                        get: |c| match c.notifications.position {
+                            BubblePos::Top => "top",
+                            BubblePos::Bottom => "bottom",
+                        },
+                    },
+                ).apart(),
+                row(k!("Notification access"), k!("PixelPerch reads notifications from Windows"), Control::NotificationAccess).apart(),
             ],
         },
         Page { title: k!("About"), glyph: '\u{E946}', subtitle: k!("Where settings are kept, and the version"), colour: Rgba(0xA0, 0x71, 0x4F, 0xFF), rows: vec![row(k!("Data folder"), k!("Settings are kept here"), Control::DataFolder)] },
