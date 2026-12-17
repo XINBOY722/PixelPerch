@@ -51,6 +51,14 @@ ready, or when the app has none). Several messages from the same app carry a
 red count badge on that icon (`3`, `2`, `1`), the same red as the dock's unread
 badges.
 
+Some apps' notifications (WeChat among them) don't implement every field of
+Windows' `UserNotification` API: `AppInfo()` returns `E_NOTIMPL`, so Windows
+never says which app they came from. The listener reads such a notification
+field by field — whatever is missing falls back — so it still bubbles, with
+the generic name (**Notification**) and the bell tile, rather than being
+dropped. Set `NP_NOTIFY_DEBUG=1` in the environment to have the listener log
+what Windows hands over to `data\notify-debug.log`.
+
 Turning it on takes one step. Windows only lets an app read notifications when
 it has a *package identity*; this build carries a small signed sparse package
 (`package\pixelperch.msix`) for that. Open **Settings → Notifications** and

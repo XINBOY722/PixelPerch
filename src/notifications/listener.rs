@@ -98,6 +98,7 @@ impl Drop for Listener {
 fn run(tx: &EventSender, rx: &Receiver<Cmd>, refresh: Sender<Cmd>) -> windows::core::Result<()> {
     let l = UserNotificationListener::Current()?;
     let status = l.RequestAccessAsync()?.join()?;
+    super::debug_note(&format!("listener: access={status:?}"));
     if status != UserNotificationListenerAccessStatus::Allowed {
         tx.send(AppEvent::NotificationAccess(false));
         return Ok(());
@@ -120,6 +121,7 @@ fn run(tx: &EventSender, rx: &Receiver<Cmd>, refresh: Sender<Cmd>) -> windows::c
 /// Keeps the UI's list up to date until the handle is dropped.
 fn serve(l: &UserNotificationListener, tx: &EventSender, rx: &Receiver<Cmd>, events: bool) {
     log::debug(&format!("notifications: change events {}", if events { "on" } else { "off, polling" }));
+    super::debug_note(&format!("serve: change events {}", if events { "on" } else { "off, polling" }));
     let mut active = true;
     let mut last = 0u64;
     let mut send = |l: &UserNotificationListener| match read_all(l) {
@@ -127,10 +129,18 @@ fn serve(l: &UserNotificationListener, tx: &EventSender, rx: &Receiver<Cmd>, eve
             let h = digest(&items);
             if h != last {
                 last = h;
+                super::debug_note(&format!(
+                    "list: {} items -> {}",
+                    items.len(),
+                    items.iter().map(|i| format!("[{}|{}|{}|{}]", i.id, i.app, i.aumid, i.title)).collect::<Vec<_>>().join(" ")
+                ));
                 tx.send(AppEvent::Notifications(items));
             }
         }
-        Err(e) => log::debug(&format!("notifications read failed: {e}")),
+        Err(e) => {
+            log::debug(&format!("notifications read failed: {e}"));
+            super::debug_note(&format!("read failed: {e}"));
+        }
     };
     send(l);
     while let Some(cmd) = next(rx, (active && !events).then_some(Duration::from_millis(POLL_MS))) {
@@ -176,26 +186,48 @@ fn read_all(l: &UserNotificationListener) -> windows::core::Result<Vec<NotifItem
     for n in list {
         match to_item(&n) {
             Ok(i) => out.push(i),
-            Err(e) => log::debug(&format!("notification skipped: {e}")),
+            Err(e) => {
+                log::debug(&format!("notification skipped: {e}"));
+                super::debug_note(&format!("skip item: {e}"));
+            }
         }
     }
     Ok(out)
 }
 
+/// `r` on success, or `None` with a debug note: some apps' notifications
+/// don't implement every WinRT property (`E_NOTIMPL`), and one missing field
+/// must not drop the whole notification.
+fn noted<T>(id: u32, what: &str, r: windows::core::Result<T>) -> Option<T> {
+    match r {
+        Ok(v) => Some(v),
+        Err(e) => {
+            super::debug_note(&format!("to_item {id}: {what}: {e}"));
+            None
+        }
+    }
+}
+
 fn to_item(n: &UserNotification) -> windows::core::Result<NotifItem> {
-    let info = n.AppInfo()?;
-    let app = info.DisplayInfo().and_then(|d| d.DisplayName()).map(|s| s.to_string_lossy()).unwrap_or_default();
-    let aumid = info.AppUserModelId().map(|s| s.to_string_lossy()).unwrap_or_default();
-    let lines: Vec<String> = n
-        .Notification()?
-        .Visual()?
-        .GetBinding(&KnownNotificationBindings::ToastGeneric()?)
-        .and_then(|b| b.GetTextElements())
+    let id = n.Id()?;
+    let info = noted(id, "AppInfo", n.AppInfo());
+    let app = info
+        .as_ref()
+        .and_then(|i| noted(id, "DisplayInfo", i.DisplayInfo()))
+        .and_then(|d| noted(id, "DisplayName", d.DisplayName()))
+        .map(|s| s.to_string_lossy())
+        .unwrap_or_default();
+    let aumid = info.as_ref().and_then(|i| noted(id, "AUMID", i.AppUserModelId())).map(|s| s.to_string_lossy()).unwrap_or_default();
+    let binding = noted(id, "Notification", n.Notification())
+        .and_then(|nn| noted(id, "Visual", nn.Visual()))
+        .and_then(|v| noted(id, "ToastGeneric", KnownNotificationBindings::ToastGeneric()).and_then(|k| noted(id, "GetBinding", v.GetBinding(&k))));
+    let lines: Vec<String> = binding
+        .and_then(|b| noted(id, "GetTextElements", b.GetTextElements()))
         .map(|els| els.into_iter().filter_map(|t| t.Text().ok()).map(|s| s.to_string_lossy()).collect())
         .unwrap_or_default();
     let (title, body) = split_text(&lines);
-    let at_ms = winrt_time_to_unix_ms(n.CreationTime()?.universal_time);
-    Ok(NotifItem { id: n.Id()?, aumid, app, title, body, at_ms })
+    let at_ms = noted(id, "CreationTime", n.CreationTime()).map(|t| winrt_time_to_unix_ms(t.universal_time)).unwrap_or(0);
+    Ok(NotifItem { id, aumid, app, title, body, at_ms })
 }
 
 fn digest(items: &[NotifItem]) -> u64 {

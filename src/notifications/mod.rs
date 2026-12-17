@@ -18,3 +18,17 @@ pub fn access() -> u8 {
 pub fn set_access(allowed: bool) {
     ACCESS.store(if allowed { 1 } else { 2 }, Ordering::Relaxed);
 }
+
+/// Debug trace of what Windows hands over, appended to
+/// `<data>/notify-debug.log`. Off unless `NP_NOTIFY_DEBUG` is set in the
+/// environment (used to chase notifications that don't show up).
+pub fn debug_note(msg: &str) {
+    if std::env::var_os("NP_NOTIFY_DEBUG").is_none() {
+        return;
+    }
+    use std::io::Write;
+    let path = crate::config::data_dir().join("notify-debug.log");
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&path) {
+        let _ = writeln!(f, "{msg}");
+    }
+}
