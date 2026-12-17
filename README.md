@@ -57,6 +57,37 @@ build. Edits are picked up while it runs.
   the small shared pieces the dock depends on.
 - `res/` — the app icon and manifest.
 
+## Packaging the exe
+
+Local build (needs Rust with the `x86_64-pc-windows-msvc` target and the
+Windows SDK / MSVC build tools):
+
+    cargo build --release
+
+The single self-contained file is `target\release\pixelperch.exe` (~1.7 MB).
+`.cargo/config.toml` sets `+crt-static`, so no Visual C++ Redistributable is
+needed on the machine running it. `build.rs` embeds `res\app.rc` (manifest and
+icon) into that exe. Copy the exe together with a `data\` folder next to it;
+`pixelperch.exe --settings` opens the Settings window.
+
+GitHub builds the exe automatically with `.github/workflows/build.yml`:
+
+- Every push to `main` (and every PR) runs `cargo build --release --locked` on
+  `windows-latest` and uploads `PixelPerch-Dock-windows-x64.zip` (exe + README
+  + LICENSE) as a build **artifact** — download it from the run's *Artifacts*
+  section at `https://github.com/XINBOY722/PixelPerch/actions`.
+- Run it by hand with **Actions → Build Windows EXE → Run workflow**.
+- To publish a proper **Release** with the zip attached, tag the commit:
+
+      git tag v1.3.0-dock
+      git push origin v1.3.0-dock
+
+  A `v*` tag triggers the same build plus a generated release note and the zip
+  as a downloadable asset.
+
+Workflow permissions require `contents: write` (set in the workflow file); the
+repo must allow GitHub Actions to create releases for the tag path.
+
 ## License
 
 MIT — see LICENSE.
