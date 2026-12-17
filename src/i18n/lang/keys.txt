@@ -180,7 +180,7 @@ Windows didn't change the mobile hotspot
 Windows didn't take the certificate
 Windows go under the dock
 Windows hasn't allowed notification access. Turn it on for PixelPerch in Windows' settings.
-Windows only hands notifications to apps with a package identity. One administrator question sets it up.
+Windows only hands notifications to apps with a package identity. Enabling asks for an administrator once (click Yes), then PixelPerch restarts.
 Windows refused the change
 Windows refused the change ({})
 Windows' folder wasn't found

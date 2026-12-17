@@ -878,7 +878,7 @@ impl View {
         let state = crate::notifications::access();
         let head = if up { k!("Notifications are set up") } else { k!("Notifications aren't set up yet") };
         let desc = if !up {
-            k!("Windows only hands notifications to apps with a package identity. One administrator question sets it up.")
+            k!("Windows only hands notifications to apps with a package identity. Enabling asks for an administrator once (click Yes), then PixelPerch restarts.")
         } else if state == 2 {
             k!("Windows hasn't allowed notification access. Turn it on for PixelPerch in Windows' settings.")
         } else {

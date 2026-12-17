@@ -196,4 +196,4 @@ Top of the screen	屏幕顶部
 Where settings are kept, and the version	设置保存位置与版本信息
 Which screen edge it slides out from	气泡从屏幕哪个边缘滑出
 Windows hasn't allowed notification access. Turn it on for PixelPerch in Windows' settings.	Windows 尚未允许通知访问。请在 Windows 设置中为 PixelPerch 开启。
-Windows only hands notifications to apps with a package identity. One administrator question sets it up.	Windows 只会把通知交给带包标识的应用。只需确认一次管理员权限即可完成设置。
+Windows only hands notifications to apps with a package identity. Enabling asks for an administrator once (click Yes), then PixelPerch restarts.	Windows 只会把通知交给带包标识的应用。启用时会请求一次管理员权限（点“是”），随后 PixelPerch 会自动重启。
