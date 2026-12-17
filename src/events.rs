@@ -53,6 +53,8 @@ pub enum AppEvent {
     Notifications(Vec<crate::notifications::store::NotifItem>),
     /// Whether Windows allowed reading notifications.
     NotificationAccess(bool),
+    /// An app's picture, read for its notifications.
+    AppIcon { aumid: String, size: (u32, u32), pixels: Vec<u8> },
     /// A command picked from the dock's own menu (as from the tray icon's).
     Run(crate::window::tray::TrayCommand),
     /// An app added, changed or removed a tray icon.

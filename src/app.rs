@@ -75,6 +75,7 @@ impl App {
             crate::setup::tidy(&dir);
         }
         crate::notifications::toast::init(&dev);
+        crate::ui::app_icons::start(tx.clone());
         let tray = Tray::add(hwnd, tray_visible(&cfg));
         let taskbar_created = unsafe { RegisterWindowMessageW(w!("TaskbarCreated")) };
 
@@ -124,6 +125,10 @@ impl App {
             AppEvent::Run(cmd) => self.run_tray(cmd),
             AppEvent::Notifications(items) => crate::notifications::toast::on_notifications(&items, &self.cfg.current),
             AppEvent::NotificationAccess(ok) => crate::notifications::set_access(ok),
+            AppEvent::AppIcon { aumid, size, pixels } => {
+                crate::ui::app_icons::add(&self.dev, aumid.clone(), size, &pixels);
+                crate::notifications::toast::icon_ready(&aumid);
+            }
             AppEvent::AudioDeviceChanged => {
                 if let Some(a) = &mut self.audio {
                     a.rebind();

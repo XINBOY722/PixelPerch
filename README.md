@@ -44,6 +44,13 @@ as a small card that slides in from the top or the bottom edge of the main
 screen, stays about 4.5 seconds and leaves. A click does nothing: the bubble
 is transparent to the mouse and never takes focus.
 
+The card wears the dock's own theme: its glass tint, text and accent colours
+follow **Settings → Appearance**. The icon is the app's own picture (read from
+the shell by the notification's AppUserModelID; a bell tile shows until it is
+ready, or when the app has none). Several messages from the same app carry a
+red count badge on that icon (`3`, `2`, `1`), the same red as the dock's unread
+badges.
+
 Turning it on takes one step. Windows only lets an app read notifications when
 it has a *package identity*; this build carries a small signed sparse package
 (`package\pixelperch.msix`) for that. Open **Settings → Notifications** and
