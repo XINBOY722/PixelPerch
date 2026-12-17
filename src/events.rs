@@ -12,7 +12,7 @@ use windows::Win32::UI::WindowsAndMessaging::{PostMessageW, WM_APP};
 
 /// Posted to the overlay window when events are waiting in the channel.
 pub const WM_APP_EVENT: u32 = WM_APP + 1;
-/// Posted by a second instance to ask the running one to show itself.
+/// Opens the Settings window.
 pub const WM_APP_SHOW: u32 = WM_APP + 2;
 /// Tray icon callback message.
 pub const WM_APP_TRAY: u32 = WM_APP + 3;

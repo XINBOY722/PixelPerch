@@ -11,7 +11,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use windows::core::{Result, w};
 
 use crate::config::{self, Config, ConfigHolder};
-use crate::events::{AppEvent, EventSender, WM_APP_EVENT, WM_APP_FOREGROUND, WM_APP_QUIT, WM_APP_TRAY};
+use crate::events::{AppEvent, EventSender, WM_APP_EVENT, WM_APP_FOREGROUND, WM_APP_QUIT, WM_APP_SHOW, WM_APP_TRAY};
 use crate::log;
 use crate::notifications::listener::Listener;
 use crate::popups::sources::AudioWatch;
@@ -135,6 +135,7 @@ impl App {
             l.set_active(self.cfg.current.notifications.enabled);
         }
         self.tray.set_visible(tray_visible(&self.cfg.current));
+        crate::settings::window::reread();
     }
 
     /// Not at once: destroying the window frees what is running here.
@@ -160,9 +161,14 @@ impl App {
                 Ok(cfg) => taskbar::sync(&cfg, &self.dev, &self.tx),
                 Err(e) => log::debug(&format!("taskbar off failed: {e}")),
             },
-            // These belong to the island / updater, which aren't in this build.
-            TrayCommand::OpenSettings | TrayCommand::TogglePause | TrayCommand::Update => {}
+            TrayCommand::OpenSettings => self.open_settings(),
+            // Pause/Update belong to the island / updater, which aren't in this build.
+            TrayCommand::TogglePause | TrayCommand::Update => {}
         }
+    }
+
+    fn open_settings(&self) {
+        crate::settings::window::open(&self.dev);
     }
 
     /// The tray icon's menu, at the cursor.
@@ -178,6 +184,12 @@ impl App {
             WM_APP_EVENT => {
                 while let Ok(e) = self.rx.try_recv() {
                     self.on_event(e);
+                }
+                Some(LRESULT(0))
+            }
+            WM_APP_SHOW => {
+                if wparam.0 == 1 {
+                    self.open_settings();
                 }
                 Some(LRESULT(0))
             }

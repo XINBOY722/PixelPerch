@@ -27,7 +27,7 @@ use windows::Win32::Foundation::{ERROR_ALREADY_EXISTS, GetLastError, LPARAM, WPA
 use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx};
 use windows::Win32::System::Threading::CreateMutexW;
 use windows::Win32::System::WinRT::{CreateDispatcherQueueController, DQTAT_COM_STA, DQTYPE_THREAD_CURRENT, DispatcherQueueOptions};
-use windows::Win32::UI::WindowsAndMessaging::{DispatchMessageW, FindWindowW, GetMessageW, MSG, TranslateMessage};
+use windows::Win32::UI::WindowsAndMessaging::{DispatchMessageW, GetMessageW, MSG, PostMessageW, TranslateMessage};
 use windows::System::DispatcherQueueController;
 use windows::core::{Result, w};
 
@@ -59,6 +59,7 @@ fn run() -> Result<()> {
         taskbar::watchdog::run(pid);
         return Ok(());
     }
+    let settings = args.iter().any(|a| a == "--settings");
     // The words' language.
     i18n::apply(&app::load_startup_config().0.general.language);
     unsafe {
@@ -81,6 +82,9 @@ fn run() -> Result<()> {
         }
         let app = app::App::new(cfg, tx, rx, mutex)?;
         window::overlay::attach(hwnd, Box::new(app));
+        if settings {
+            let _ = PostMessageW(Some(hwnd), events::WM_APP_SHOW, WPARAM(1), LPARAM(0));
+        }
 
         let mut msg = MSG::default();
         while GetMessageW(&mut msg, None, 0, 0).as_bool() {
