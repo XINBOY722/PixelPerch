@@ -431,12 +431,27 @@ pub struct NotificationsCfg {
     /// Pops up also for apps whose banners are off in Windows, so they
     /// show only on the island (#24).
     pub without_banners: bool,
+    /// Shows a short bubble at the screen edge for each new notification.
+    pub bubbles: bool,
+    /// Which edge the bubble slides out from.
+    pub position: BubblePos,
 }
 
 impl Default for NotificationsCfg {
     fn default() -> Self {
-        Self { enabled: true, muted_apps: Vec::new(), without_banners: false }
+        Self { enabled: true, muted_apps: Vec::new(), without_banners: false, bubbles: true, position: BubblePos::default() }
     }
+}
+
+/// Which screen edge a new-notification bubble slides out from.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum BubblePos {
+    /// The top edge of the main screen.
+    #[default]
+    Top,
+    /// The bottom edge of the main screen (above the dock, when there is one).
+    Bottom,
 }
 
 /// Which monitors get a taskbar (or its tray icons).

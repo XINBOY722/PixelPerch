@@ -11,7 +11,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use windows::core::{Result, w};
 
 use crate::config::{self, Config, ConfigHolder};
-use crate::events::{AppEvent, EventSender, WM_APP_EVENT, WM_APP_FOREGROUND, WM_APP_QUIT, WM_APP_SHOW, WM_APP_TRAY};
+use crate::events::{AppEvent, EventSender, WM_APP_EVENT, WM_APP_FOREGROUND, WM_APP_QUIT, WM_APP_RESTART, WM_APP_SHOW, WM_APP_TRAY};
 use crate::log;
 use crate::notifications::listener::Listener;
 use crate::popups::sources::AudioWatch;
@@ -70,6 +70,11 @@ impl App {
     pub fn new(cfg: Config, tx: EventSender, rx: Receiver<AppEvent>, mutex: HANDLE) -> Result<Self> {
         let hwnd = tx.hwnd();
         let dev = RenderDevice::new()?;
+        // Old exe swapped out by the notification setup goes now.
+        if let Some(dir) = std::env::current_exe().ok().and_then(|p| p.parent().map(|d| d.to_path_buf())) {
+            crate::setup::tidy(&dir);
+        }
+        crate::notifications::toast::init(&dev);
         let tray = Tray::add(hwnd, tray_visible(&cfg));
         let taskbar_created = unsafe { RegisterWindowMessageW(w!("TaskbarCreated")) };
 
@@ -100,6 +105,11 @@ impl App {
         if let Some(l) = &app.notifications {
             l.set_active(app.cfg.current.notifications.enabled);
         }
+        // `pixelperch.exe --test-notify`: show one made-up bubble, to see it
+        // without waiting for an app to send something.
+        if std::env::args().any(|a| a == "--test-notify") {
+            crate::notifications::toast::demo(&app.cfg.current);
+        }
         Ok(app)
     }
 
@@ -112,6 +122,8 @@ impl App {
         match e {
             AppEvent::ConfigChanged => self.reload_config(),
             AppEvent::Run(cmd) => self.run_tray(cmd),
+            AppEvent::Notifications(items) => crate::notifications::toast::on_notifications(&items, &self.cfg.current),
+            AppEvent::NotificationAccess(ok) => crate::notifications::set_access(ok),
             AppEvent::AudioDeviceChanged => {
                 if let Some(a) = &mut self.audio {
                     a.rebind();
@@ -197,6 +209,10 @@ impl App {
                 if wparam.0 == 1 {
                     self.open_settings();
                 }
+                Some(LRESULT(0))
+            }
+            WM_APP_RESTART => {
+                self.run_tray(TrayCommand::Restart);
                 Some(LRESULT(0))
             }
             WM_APP_FOREGROUND => {

@@ -16,6 +16,7 @@ mod notifications;
 mod popups;
 mod render;
 mod settings;
+mod setup;
 mod store;
 mod support;
 mod taskbar;
@@ -59,12 +60,23 @@ fn run() -> Result<()> {
         taskbar::watchdog::run(pid);
         return Ok(());
     }
+    // `pixelperch.exe --trust` / `--untrust`: as an administrator, for the
+    // notification package's certificate. Not a second instance of the app.
+    if let Some(on) = setup::job(&args[1.min(args.len())..]) {
+        std::process::exit(setup::run(on));
+    }
     let settings = args.iter().any(|a| a == "--settings");
     // The words' language.
     i18n::apply(&app::load_startup_config().0.general.language);
     unsafe {
         let mutex = CreateMutexW(None, true, w!("Local\\PixelPerch.Personal.SingleInstance"))?;
         if GetLastError() == ERROR_ALREADY_EXISTS {
+            // A second start only asks the running app to open its Settings.
+            if settings
+                && let Ok(h) = windows::Win32::UI::WindowsAndMessaging::FindWindowW(w!("PixelPerchOverlay"), windows::core::PCWSTR::null())
+            {
+                let _ = PostMessageW(Some(h), events::WM_APP_SHOW, WPARAM(1), LPARAM(0));
+            }
             return Ok(());
         }
 
@@ -91,6 +103,7 @@ fn run() -> Result<()> {
             let _ = TranslateMessage(&msg);
             DispatchMessageW(&msg);
         }
+        notifications::toast::shutdown();
         Ok(())
     }
 }

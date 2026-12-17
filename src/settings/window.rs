@@ -98,6 +98,8 @@ enum Hit {
     Theme(String),
     OpenData,
     OpenConfig,
+    EnableNotifications,
+    OpenNotificationSettings,
 }
 
 /// Looks again while a calendar link is being checked.
@@ -143,6 +145,8 @@ struct View {
     size: (f32, f32),
     /// The switch flipped last: its table, key, the side it went to, and when.
     flip: Option<(&'static str, &'static str, bool, Instant)>,
+    /// Why the notification setup didn't go through, when it didn't.
+    notice: Option<String>,
 }
 
 /// Opens the Settings window, or brings it forward if it is already open.
@@ -307,7 +311,7 @@ impl Win {
             content,
             surface,
             text: TextCache::default(),
-            view: View { pages: pages(), page: 0, cfg: read_config(), scroll: 0.0, drag: None, provider: 0, apps_said: None, ptr: Pointer::default(), size: (0.0, 0.0), flip: None },
+            view: View { pages: pages(), page: 0, cfg: read_config(), scroll: 0.0, drag: None, provider: 0, apps_said: None, ptr: Pointer::default(), size: (0.0, 0.0), flip: None, notice: None },
             hits: Vec::new(),
             finger: None,
             tracking: false,
@@ -526,6 +530,15 @@ impl Win {
             Hit::Language(code) => self.write("general", "language", &toml_string(code)),
             Hit::OpenData => shell_open(&config::data_dir().to_string_lossy()),
             Hit::OpenConfig => shell_open(&config::config_path().to_string_lossy()),
+            Hit::EnableNotifications => {
+                self.view.notice = None;
+                match crate::setup::enable() {
+                    crate::setup::Outcome::Done => request_restart(),
+                    crate::setup::Outcome::Declined => self.view.notice = Some(tr("Permission wasn't given").to_string()),
+                    crate::setup::Outcome::Failed(e) => self.view.notice = Some(e),
+                }
+            }
+            Hit::OpenNotificationSettings => shell_open("ms-settings:privacy-notifications"),
             Hit::Slider(i, track) => {
                 unsafe {
                     SetCapture(self.hwnd);
@@ -732,7 +745,10 @@ impl View {
     fn draw_row(&self, p: &mut Painter, r: RectF, i: usize, row: &Row, hits: &mut Vec<(RectF, Hit)>) {
         // A switch's whole card is pressed to flip it, so the whole card lights up.
         let look = if row.control.flips() { self.ptr.look(r) } else { Look::Idle };
-        self.draw_label(p, r, row);
+        // The notification block draws its own head and description.
+        if !matches!(row.control, Control::NotificationAccess) {
+            self.draw_label(p, r, row);
+        }
         let cy = r.y + r.h / 2.0;
         let right = r.x + r.w - INSET;
         match &row.control {
@@ -754,6 +770,7 @@ impl View {
             Control::Themes => self.draw_themes(p, r, hits),
             Control::DataFolder => draw_data(p, &self.ptr, r, hits),
             Control::Language => self.draw_languages(p, r, hits),
+            Control::NotificationAccess => self.draw_notification_access(p, r, hits),
         }
     }
 
@@ -851,6 +868,33 @@ impl View {
             widgets::cross(p, &self.ptr, x_btn, 9.0);
             hits.push((x_btn, off(app.clone())));
             x += w + 8.0;
+        }
+    }
+
+    /// The notification access card: what stands in the way (if anything)
+    /// and the button that fixes it.
+    fn draw_notification_access(&self, p: &mut Painter, r: RectF, hits: &mut Vec<(RectF, Hit)>) {
+        let up = crate::notifications::listener::has_package_identity();
+        let state = crate::notifications::access();
+        let head = if up { k!("Notifications are set up") } else { k!("Notifications aren't set up yet") };
+        let desc = if !up {
+            k!("Windows only hands notifications to apps with a package identity. One administrator question sets it up.")
+        } else if state == 2 {
+            k!("Windows hasn't allowed notification access. Turn it on for PixelPerch in Windows' settings.")
+        } else {
+            k!("PixelPerch reads notifications from Windows. If no bubbles appear, allow notification access in Windows' settings.")
+        };
+        let title = TextStyle { size: 14.0, color: WHITE, ..TextStyle::default() };
+        p.text(tr(head), RectF { x: r.x + INSET, y: r.y + 12.0, w: r.w - 2.0 * INSET, h: 20.0 }, &title);
+        let d = TextStyle { size: 12.0, color: faint(0xA8), ellipsis: false, ..TextStyle::default() };
+        p.text(tr(desc), RectF { x: r.x + INSET, y: r.y + 34.0, w: r.w - 2.0 * INSET, h: 40.0 }, &d);
+        let (label, hit) = if up { (tr("Open Windows notification settings"), Hit::OpenNotificationSettings) } else { (tr("Enable message bubbles"), Hit::EnableNotifications) };
+        let b = widgets::button(p, &self.ptr, r.x + INSET, r.y + 82.0, label);
+        hits.push((b, hit));
+        if let Some(note) = &self.notice {
+            let st = TextStyle { size: 11.5, color: faint(0xD0), ..TextStyle::default() };
+            let x = b.x + b.w + 12.0;
+            p.text(note, RectF { x, y: r.y + 82.0, w: r.x + r.w - INSET - x, h: 20.0 }, &st);
         }
     }
 
@@ -952,6 +996,7 @@ fn row_height(r: &Row, w: f32, cfg: &Config) -> f32 {
         Control::Themes => 66.0 + cfg.themes.len().div_ceil(themes_in_row(w)) as f32 * SWATCH_STEP,
         Control::DataFolder => 150.0,
         Control::Language => language_height(w),
+        Control::NotificationAccess => 126.0,
         _ if r.desc.is_empty() => ROW_H,
         _ => ROW_DESC_H,
     }
@@ -1028,6 +1073,17 @@ fn read_config() -> Config {
 fn shell_open(path: &str) {
     unsafe {
         ShellExecuteW(None, w!("open"), &HSTRING::from(path), None, None, SW_SHOWNORMAL);
+    }
+}
+
+/// Asks the app to restart itself (after the notification identity was set
+/// up, so the new exe carries it from its next start on).
+fn request_restart() {
+    use windows::Win32::UI::WindowsAndMessaging::{FindWindowW, PostMessageW};
+    unsafe {
+        if let Ok(h) = FindWindowW(w!("PixelPerchOverlay"), PCWSTR::null()) {
+            let _ = PostMessageW(Some(h), crate::events::WM_APP_RESTART, WPARAM(0), LPARAM(0));
+        }
     }
 }
 
