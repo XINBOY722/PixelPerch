@@ -25,6 +25,22 @@ pub enum Control {
     /// Where message bubbles slide out from, plus the Windows access state
     /// and the button that sets notification access up.
     NotificationAccess,
+    /// Apps that only play a sound for a new message (`sound_apps`), picked
+    /// from a few common ones with checkable chips.
+    SoundApps,
+}
+
+/// The programs offered as sound-reminder chips: what the chip says, and
+/// the file name `notifications.sound_apps` stores.
+pub fn sound_apps_presets() -> Vec<(&'static str, &'static str)> {
+    vec![
+        (k!("WeChat"), "weixin.exe"),
+        (k!("QQ"), "qq.exe"),
+        (k!("TIM"), "tim.exe"),
+        (k!("WeCom"), "wxwork.exe"),
+        (k!("DingTalk"), "dingtalk.exe"),
+        (k!("Feishu"), "feishu.exe"),
+    ]
 }
 
 pub struct Row {
@@ -50,7 +66,7 @@ impl Control {
 
     /// Shows more than one line of things, so it has a card to itself.
     pub fn is_block(&self) -> bool {
-        matches!(self, Control::Themes | Control::DataFolder | Control::Language | Control::NotificationAccess)
+        matches!(self, Control::Themes | Control::DataFolder | Control::Language | Control::NotificationAccess | Control::SoundApps)
     }
 }
 
@@ -333,6 +349,20 @@ pub fn pages() -> Vec<Page> {
                         },
                     },
                 ).apart(),
+                row(k!("Bubble margin"), k!("Space between the bubble and the screen edge"), slider("notifications", "margin", 0.0, 32.0, 1.0, "", |c| c.notifications.margin.clamp(0.0, 32.0))).apart(),
+                row(k!("Card width"), k!("Width of the full-card bubble"), slider("notifications", "card_width", 240.0, 560.0, 4.0, "", |c| c.notifications.card_width.clamp(240.0, 560.0))),
+                row(k!("Card height"), k!("Height of the full-card bubble"), slider("notifications", "card_height", 52.0, 140.0, 2.0, "", |c| c.notifications.card_height.clamp(52.0, 140.0))),
+                row(k!("Card corner"), k!("Corner radius of the full card"), slider("notifications", "card_radius", 0.0, 40.0, 2.0, "", |c| c.notifications.card_radius.clamp(0.0, 40.0))),
+                row(k!("Card padding"), k!("Space inside the full card, around its icon and text"), slider("notifications", "card_padding", 4.0, 32.0, 1.0, "", |c| c.notifications.card_padding.clamp(4.0, 32.0))),
+                row(k!("Card icon size"), k!("Size of the app icon on the full card"), slider("notifications", "card_icon", 24.0, 72.0, 2.0, "", |c| c.notifications.card_icon.clamp(24.0, 72.0))),
+                row(k!("Card icon gap"), k!("Space between the app icon and the text"), slider("notifications", "card_gap", 0.0, 32.0, 1.0, "", |c| c.notifications.card_gap.clamp(0.0, 32.0))).apart(),
+                row(k!("Compact width"), k!("Width of the compact one-line bubble"), slider("notifications", "compact_width", 180.0, 460.0, 4.0, "", |c| c.notifications.compact_width.clamp(180.0, 460.0))),
+                row(k!("Compact height"), k!("Height of the compact one-line bubble"), slider("notifications", "compact_height", 32.0, 90.0, 2.0, "", |c| c.notifications.compact_height.clamp(32.0, 90.0))),
+                row(k!("Compact corner"), k!("Corner radius of the compact bubble (half its height is a pill)"), slider("notifications", "compact_radius", 0.0, 40.0, 1.0, "", |c| c.notifications.compact_radius.clamp(0.0, 40.0))),
+                row(k!("Compact padding"), k!("Space inside the compact bubble"), slider("notifications", "compact_padding", 2.0, 28.0, 1.0, "", |c| c.notifications.compact_padding.clamp(2.0, 28.0))),
+                row(k!("Compact icon size"), k!("Size of the app icon on the compact bubble"), slider("notifications", "compact_icon", 16.0, 56.0, 2.0, "", |c| c.notifications.compact_icon.clamp(16.0, 56.0))),
+                row(k!("Compact icon gap"), k!("Space between the app icon and the text on the compact bubble"), slider("notifications", "compact_gap", 0.0, 28.0, 1.0, "", |c| c.notifications.compact_gap.clamp(0.0, 28.0))).apart(),
+                row(k!("Sound reminders"), k!("Apps that only play a sound for a new message: their sound becomes a bubble (sender and text aren't available). Skip apps that already raise Windows notifications."), Control::SoundApps).apart(),
                 row(k!("Notification access"), k!("PixelPerch reads notifications from Windows"), Control::NotificationAccess).apart(),
             ],
         },

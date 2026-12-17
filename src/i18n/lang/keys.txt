@@ -8,28 +8,46 @@ Always
 Animation speed
 Appearance
 Apps on each screen
+Apps that only play a sound for a new message: their sound becomes a bubble (sender and text aren't available). Skip apps that already raise Windows notifications.
 Auto-hide
 Battery opens
 Black
 Bottom
 Bottom of the screen
+Bubble margin
 Bubble position
 Bubble style
 Calm
 Can't replace the app
+Card corner
+Card height
+Card icon gap
+Card icon size
+Card padding
+Card width
 Clipboard
 Clock on the dock
 Close all windows
 Close window
 Colours of the dock
 Compact
+Compact corner
+Compact height
+Compact icon gap
+Compact icon size
+Compact padding
+Compact width
+Corner radius of the compact bubble (half its height is a pill)
+Corner radius of the full card
 Counts an app's new notifications on its icon
 Data folder
 Desktop PCs only
+DingTalk
 Down and up beside the icon, every second
 Enable message bubbles
 End task
 Every screen
+Feishu
 Fit
 Fitted to its apps, or along the whole edge like Windows' taskbar
 Forest
@@ -42,6 +60,8 @@ General
 Glass
 Graphite
 Hang from the edge like the notch, or float above it
+Height of the compact one-line bubble
+Height of the full-card bubble
 Hide the dock
 Hides Windows' taskbar while on. Right-click the dock for Show Windows taskbar.
 How fast the dock moves
@@ -110,6 +130,7 @@ PixelPerch reads notifications from Windows. If no bubbles appear, allow notific
 PixelPerch's controls on the island, or Windows' quick settings
 PixelPerch's own dock
 Push the pointer against the edge to bring the dock back
+QQ
 Quick
 Quick settings
 Quick settings button
@@ -138,9 +159,17 @@ Shown when you have more than one; a click switches
 Shows when it's muted or in use; a click opens its settings
 Side
 Size
+Size of the app icon on the compact bubble
+Size of the app icon on the full card
 Sound
 Sound on the dock
+Sound reminders
 Space between an island dock and the screen edge
+Space between the app icon and the text
+Space between the app icon and the text on the compact bubble
+Space between the bubble and the screen edge
+Space inside the compact bubble
+Space inside the full card, around its icon and text
 Speakers
 Start
 Start button
@@ -148,6 +177,7 @@ Start on the dock
 Start with Windows
 Startup and general settings
 Sunset
+TIM
 Task Manager
 Taskbar
 Tasks
@@ -175,10 +205,13 @@ Volume with the wheel
 Volume, Wi-Fi and more in one click
 Wallpaper
 WeChat
+WeCom
 Where settings are kept, and the version
 Which screen edge it slides out from
 Wi-Fi
 Wi-Fi or cable; a click shows how fast it is
+Width of the compact one-line bubble
+Width of the full-card bubble
 Windows
 Windows accent colour
 Windows blue

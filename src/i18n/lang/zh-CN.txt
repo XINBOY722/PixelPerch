@@ -203,3 +203,36 @@ A full card with the message, or a compact one-line pill	完整卡片显示应�
 Bubble style	气泡样式
 Compact	简洁
 Full card	完整卡片
+Apps that only play a sound for a new message: their sound becomes a bubble (sender and text aren't available). Skip apps that already raise Windows notifications.	收到新消息只响提示音的程序：把它的声音变成气泡（无法获取发送者和内容）。已经会弹 Windows 通知的程序无需勾选。
+Bubble margin	气泡外边距
+Card corner	卡片圆角
+Card height	卡片高度
+Card icon gap	卡片图文间距
+Card icon size	卡片图标大小
+Card padding	卡片内边距
+Card width	卡片宽度
+Compact corner	简洁圆角
+Compact height	简洁高度
+Compact icon gap	简洁图文间距
+Compact icon size	简洁图标大小
+Compact padding	简洁内边距
+Compact width	简洁宽度
+Corner radius of the compact bubble (half its height is a pill)	简洁气泡的圆角（等于高度的一半时为胶囊形）
+Corner radius of the full card	完整卡片的圆角
+DingTalk	钉钉
+Feishu	飞书
+Height of the compact one-line bubble	简洁单行气泡的高度
+Height of the full-card bubble	完整卡片气泡的高度
+QQ	QQ
+Size of the app icon on the compact bubble	简洁气泡上的应用图标大小
+Size of the app icon on the full card	完整卡片上的应用图标大小
+Sound reminders	声音提醒
+Space between the app icon and the text	应用图标与文字之间的间距
+Space between the app icon and the text on the compact bubble	简洁气泡上应用图标与文字之间的间距
+Space between the bubble and the screen edge	气泡与屏幕边缘的距离
+Space inside the compact bubble	简洁气泡内部的留白
+Space inside the full card, around its icon and text	完整卡片内部图标与文字四周的留白
+TIM	TIM
+WeCom	企业微信
+Width of the compact one-line bubble	简洁单行气泡的宽度
+Width of the full-card bubble	完整卡片气泡的宽度

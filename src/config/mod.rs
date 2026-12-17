@@ -441,6 +441,22 @@ pub struct NotificationsCfg {
     /// them while it is in the background becomes a bubble. File names
     /// (`weixin.exe`, `qq.exe`, …). Default: WeChat.
     pub sound_apps: Vec<String>,
+    /// Space between the bubble and the screen edge (DIPs).
+    pub margin: f32,
+    /// The full card: size, corners, inner padding, icon and icon–text gap.
+    pub card_width: f32,
+    pub card_height: f32,
+    pub card_radius: f32,
+    pub card_padding: f32,
+    pub card_icon: f32,
+    pub card_gap: f32,
+    /// The compact one-line pill: the same measures.
+    pub compact_width: f32,
+    pub compact_height: f32,
+    pub compact_radius: f32,
+    pub compact_padding: f32,
+    pub compact_icon: f32,
+    pub compact_gap: f32,
 }
 
 impl Default for NotificationsCfg {
@@ -453,6 +469,19 @@ impl Default for NotificationsCfg {
             position: BubblePos::default(),
             style: BubbleStyle::default(),
             sound_apps: vec!["weixin.exe".into()],
+            margin: 10.0,
+            card_width: 380.0,
+            card_height: 76.0,
+            card_radius: 16.0,
+            card_padding: 14.0,
+            card_icon: 44.0,
+            card_gap: 12.0,
+            compact_width: 292.0,
+            compact_height: 46.0,
+            compact_radius: 23.0,
+            compact_padding: 10.0,
+            compact_icon: 26.0,
+            compact_gap: 9.0,
         }
     }
 }

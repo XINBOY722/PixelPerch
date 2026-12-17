@@ -40,12 +40,6 @@ use crate::render::device::RenderDevice;
 use crate::ui::painter::{Align, Painter, TextCache, TextStyle, draw_on};
 
 const CLASS: PCWSTR = w!("PixelPerchToast");
-const W_DIP: f32 = 380.0;
-const H_DIP: f32 = 76.0;
-/// The compact style: one line, icon and "app · message".
-const COMPACT_W_DIP: f32 = 292.0;
-const COMPACT_H_DIP: f32 = 46.0;
-const EDGE_DIP: f32 = 10.0;
 const SLIDE_MS: u64 = 220;
 const SHOW_MS: u64 = 4500;
 const FRAME_MS: u32 = 15;
@@ -85,12 +79,44 @@ struct Style {
     dense: bool,
     /// The compact one-line pill instead of the full card.
     compact: bool,
+    /// Distance from the screen edge (DIPs).
+    margin: f32,
+    /// The style's box (DIPs) and its inner measures (DIPs).
+    width: f32,
+    height: f32,
+    radius: f32,
+    padding: f32,
+    icon: f32,
+    gap: f32,
 }
 
 fn style_of(cfg: &Config) -> Style {
     let t = cfg.active_theme();
     let glass_theme = matches!(t.backdrop, Backdrop::Glass);
     let see_through = glass_theme && crate::render::transparency_enabled();
+    let n = &cfg.notifications;
+    let compact = n.style == BubbleStyle::Compact;
+    let (width, height, radius, padding, icon, gap) = if compact {
+        (
+            n.compact_width.clamp(180.0, 460.0),
+            n.compact_height.clamp(32.0, 90.0),
+            n.compact_radius.clamp(0.0, 40.0),
+            n.compact_padding.clamp(2.0, 28.0),
+            n.compact_icon.clamp(16.0, 56.0),
+            n.compact_gap.clamp(0.0, 28.0),
+        )
+    } else {
+        (
+            n.card_width.clamp(240.0, 560.0),
+            n.card_height.clamp(52.0, 140.0),
+            n.card_radius.clamp(0.0, 40.0),
+            n.card_padding.clamp(4.0, 32.0),
+            n.card_icon.clamp(24.0, 72.0),
+            n.card_gap.clamp(0.0, 32.0),
+        )
+    };
+    // The icon never outgrows the box.
+    let icon = icon.min((height - 8.0).max(16.0));
     Style {
         tint: t.tint,
         text: t.text,
@@ -98,7 +124,14 @@ fn style_of(cfg: &Config) -> Style {
         accent: t.accent,
         glass: see_through,
         dense: glass_theme && !see_through,
-        compact: cfg.notifications.style == BubbleStyle::Compact,
+        compact,
+        margin: n.margin.clamp(0.0, 32.0),
+        width,
+        height,
+        radius: radius.min(height / 2.0),
+        padding,
+        icon,
+        gap,
     }
 }
 
@@ -141,12 +174,15 @@ struct Ui {
     dev: RenderDevice,
     _target: DesktopWindowTarget,
     content: SpriteVisual,
-    card: Paint,
-    compact: Paint,
-    /// The window currently carries the compact surface and size.
-    compact_now: bool,
+    /// The two styles' surfaces, made when first needed (and again when a
+    /// size changed in Settings).
+    card: Option<Paint>,
+    compact: Option<Paint>,
+    /// The current box (DIPs): the style's width and height, and its edge
+    /// margin.
     w_dip: f32,
     h_dip: f32,
+    margin: f32,
     text: TextCache,
     scale: f32,
     pos: BubblePos,
@@ -208,22 +244,16 @@ fn create(dev: &RenderDevice) -> Result<()> {
         target.SetRoot(&root)?;
         let content = dev.compositor.CreateSpriteVisual()?;
         root.Children()?.InsertAtTop(&content)?;
-        let card = layer(dev, (W_DIP * scale).round() as i32, (H_DIP * scale).round() as i32)?;
-        let compact = layer(dev, (COMPACT_W_DIP * scale).round() as i32, (COMPACT_H_DIP * scale).round() as i32)?;
-        // The window is the current surface's size (in physical pixels).
-        let _ = SetWindowPos(hwnd, Some(HWND_TOPMOST), 0, 0, card.w, card.h, SWP_NOACTIVATE);
-        content.SetBrush(&card.brush)?;
-        content.SetSize(Vector2 { x: card.w as f32, y: card.h as f32 })?;
         let ui = Ui {
             hwnd,
             dev: dev.clone(),
             _target: target,
             content,
-            card,
-            compact,
-            compact_now: false,
-            w_dip: W_DIP,
-            h_dip: H_DIP,
+            card: None,
+            compact: None,
+            w_dip: 0.0,
+            h_dip: 0.0,
+            margin: 10.0,
             text: TextCache::default(),
             scale,
             pos: BubblePos::Top,
@@ -275,7 +305,7 @@ impl Ui {
         let w = (self.w_dip * self.scale).round() as i32;
         let h = (self.h_dip * self.scale).round() as i32;
         let x = work.left + (work.right - work.left - w) / 2;
-        let gap = (EDGE_DIP * self.scale).round() as i32;
+        let gap = (self.margin * self.scale).round() as i32;
         let y = match self.pos {
             BubblePos::Top => work.top + gap,
             BubblePos::Bottom => work.bottom - h - gap,
@@ -286,7 +316,7 @@ impl Ui {
     /// Moves the window; `slide` is 0 (just off screen) to 1 (fully shown).
     fn place(&self, slide: f32) {
         let (x, y) = self.shown_origin();
-        let len = (self.h_dip * self.scale).round() as i32 + (EDGE_DIP * self.scale).round() as i32 + 12;
+        let len = (self.h_dip * self.scale).round() as i32 + (self.margin * self.scale).round() as i32 + 12;
         let off = ((1.0 - slide).clamp(0.0, 1.0) * len as f32).round() as i32;
         let y = match self.pos {
             BubblePos::Top => y - off,
@@ -301,27 +331,6 @@ impl Ui {
     /// still queued.
     fn badge_of(&self, item: &NotifItem) -> usize {
         1 + self.queue.iter().filter(|(i, _, _)| i.app == item.app).count()
-    }
-
-    /// Switches the window to the compact or full surface and size.
-    fn select_layer(&mut self, compact: bool) {
-        if self.compact_now == compact {
-            return;
-        }
-        self.compact_now = compact;
-        let (w_dip, h_dip, w, h) = if compact {
-            (COMPACT_W_DIP, COMPACT_H_DIP, self.compact.w, self.compact.h)
-        } else {
-            (W_DIP, H_DIP, self.card.w, self.card.h)
-        };
-        self.w_dip = w_dip;
-        self.h_dip = h_dip;
-        let brush = if compact { self.compact.brush.clone() } else { self.card.brush.clone() };
-        let _ = self.content.SetBrush(&brush);
-        let _ = self.content.SetSize(Vector2 { x: w as f32, y: h as f32 });
-        unsafe {
-            let _ = SetWindowPos(self.hwnd, Some(HWND_TOPMOST), 0, 0, w, h, SWP_NOACTIVATE);
-        }
     }
 
     /// A click on the bubble: brings its app forward and puts the bubble away.
@@ -339,13 +348,10 @@ impl Ui {
 
     fn paint(&self, item: &NotifItem, style: &Style, badge: usize) {
         let theme = Theme { tint: style.tint, text: style.text, subtext: style.subtext, accent: style.accent, ..Theme::default() };
-        let (surface, w, h) = if style.compact {
-            (&self.compact.surface, COMPACT_W_DIP, COMPACT_H_DIP)
-        } else {
-            (&self.card.surface, W_DIP, H_DIP)
-        };
-        let r = RectF { x: 0.0, y: 0.0, w, h };
-        let res = draw_on(surface, &self.dev.dwrite, &self.text, &theme, self.scale, |p| {
+        let layer = if style.compact { self.compact.as_ref() } else { self.card.as_ref() };
+        let Some(layer) = layer else { return };
+        let r = RectF { x: 0.0, y: 0.0, w: style.width, h: style.height };
+        let res = draw_on(&layer.surface, &self.dev.dwrite, &self.text, &theme, self.scale, |p| {
             draw_card(p, r, item, style, badge);
         });
         if let Err(e) = res {
@@ -353,9 +359,50 @@ impl Ui {
         }
     }
 
+    /// Makes (or remakes, after a size changed in Settings) the surface for
+    /// `style`'s box and points the window and its content at it.
+    fn ready_layer(&mut self, style: &Style) -> bool {
+        let w = (style.width * self.scale).round() as i32;
+        let h = (style.height * self.scale).round() as i32;
+        let slot = if style.compact { &self.compact } else { &self.card };
+        if !slot.as_ref().is_some_and(|p| p.w == w && p.h == h) {
+            match layer(&self.dev, w, h) {
+                Ok(p) => {
+                    if style.compact {
+                        self.compact = Some(p);
+                    } else {
+                        self.card = Some(p);
+                    }
+                }
+                Err(e) => {
+                    crate::log::debug(&format!("toast surface failed: {e}"));
+                    return false;
+                }
+            }
+        }
+        let brush = if style.compact { self.compact.as_ref() } else { self.card.as_ref() }.map(|p| p.brush.clone());
+        let Some(brush) = brush else { return false };
+        let _ = self.content.SetBrush(&brush);
+        let _ = self.content.SetSize(Vector2 { x: w as f32, y: h as f32 });
+        unsafe {
+            let _ = SetWindowPos(self.hwnd, Some(HWND_TOPMOST), 0, 0, w, h, SWP_NOACTIVATE);
+        }
+        true
+    }
+
     fn start(&mut self, item: NotifItem, pos: BubblePos, style: Style) {
         self.pos = pos;
-        self.select_layer(style.compact);
+        self.w_dip = style.width;
+        self.h_dip = style.height;
+        self.margin = style.margin;
+        if !self.ready_layer(&style) {
+            // Couldn't make a surface: skip this one and try the next.
+            self.now = None;
+            if let Some((item, pos, style)) = self.queue.pop_front() {
+                self.start(item, pos, style);
+            }
+            return;
+        }
         let badge = self.badge_of(&item);
         self.paint(&item, &style, badge);
         self.place(0.0);
@@ -433,11 +480,11 @@ fn work_area() -> RECT {
 
 /// The app's own picture in `tile`, or a bell tile until it is read (or if
 /// the app has none).
-fn app_icon(p: &mut Painter, tile: RectF, item: &NotifItem, style: &Style, radius: f32, bell: f32) {
+fn app_icon(p: &mut Painter, tile: RectF, item: &NotifItem, style: &Style, corner: f32, bell: f32) {
     match crate::ui::app_icons::get(&item.aumid) {
-        Some(bmp) => p.image(&bmp, tile, radius * 0.75),
+        Some(bmp) => p.image(&bmp, tile, corner),
         None => {
-            p.round_rect(tile, radius, Rgba(style.accent.0, style.accent.1, style.accent.2, 0x33));
+            p.round_rect(tile, corner, Rgba(style.accent.0, style.accent.1, style.accent.2, 0x33));
             p.icon(GLYPH_BELL, tile, bell, style.accent);
         }
     }
@@ -458,52 +505,63 @@ fn texts(item: &NotifItem) -> (&str, String) {
 }
 
 fn draw_card(p: &mut Painter, r: RectF, item: &NotifItem, style: &Style, badge: usize) {
-    // The dock's own colours: its glass tint, its text and accent colours.
-    let radius = if style.compact { r.h / 2.0 } else { 16.0 };
+    // The dock's own colours and the style's own measures.
+    let radius = style.radius.min(r.h / 2.0);
     p.round_rect(r, radius, style.fill());
     p.sheen(r, radius, style.text, 0x12);
     p.round_rect_stroke(r, radius, 1.0, style.outline());
     let (app, line) = texts(item);
+    let pad = style.padding.min((r.w - 24.0).max(0.0) / 2.0);
+    let icon = style.icon.min((r.h - 8.0).max(16.0)).min((r.w - 2.0 * pad).max(16.0));
+    let gap = style.gap;
 
+    let tile = RectF { x: pad, y: (r.h - icon) / 2.0, w: icon, h: icon };
     if style.compact {
         // One line: icon, then "app · message".
-        let size = 26.0;
-        let tile = RectF { x: 10.0, y: (r.h - size) / 2.0, w: size, h: size };
-        app_icon(p, tile, item, style, 8.0, 13.0);
+        app_icon(p, tile, item, style, icon * 0.28, icon * 0.46);
         if badge > 1 {
             let word = if badge > 9 { "9+".to_string() } else { badge.to_string() };
-            let st = TextStyle { size: 9.5, weight: 700, color: Rgba(0xFF, 0xFF, 0xFF, 0xFF), align: Align::Center, ..TextStyle::default() };
-            let w = (p.text_width(&word, &st).ceil() + 8.0).max(15.0);
-            let b = RectF { x: tile.x + tile.w - w / 2.0 - 2.0, y: tile.y - 4.0, w, h: 15.0 };
-            p.round_rect(b, 7.5, BADGE);
+            let bh = (icon * 0.58).clamp(14.0, 22.0);
+            let st = TextStyle { size: bh * 0.6, weight: 700, color: Rgba(0xFF, 0xFF, 0xFF, 0xFF), align: Align::Center, ..TextStyle::default() };
+            let w = (p.text_width(&word, &st).ceil() + bh * 0.55).max(bh);
+            let b = RectF { x: tile.x + tile.w - w / 2.0 - icon * 0.07, y: tile.y - bh * 0.28, w, h: bh };
+            p.round_rect(b, bh / 2.0, BADGE);
             p.text(&word, b, &st);
         }
         let text = if line.is_empty() { app.to_string() } else { format!("{app} · {line}") };
-        let st = TextStyle { size: 13.0, weight: 500, color: style.text, ..TextStyle::default() };
-        p.text(&text, RectF { x: tile.x + tile.w + 9.0, y: (r.h - 18.0) / 2.0, w: r.w - tile.x - tile.w - 9.0 - 12.0, h: 18.0 }, &st);
+        let x = tile.x + tile.w + gap;
+        let w = (r.w - x - pad).max(0.0);
+        if w > 0.0 {
+            let st = TextStyle { size: 13.0, weight: 500, color: style.text, ..TextStyle::default() };
+            p.text(&text, RectF { x, y: (r.h - 18.0) / 2.0, w, h: 18.0 }, &st);
+        }
         return;
     }
 
-    let tile = RectF { x: 14.0, y: (r.h - 44.0) / 2.0, w: 44.0, h: 44.0 };
-    app_icon(p, tile, item, style, 12.0, 20.0);
+    app_icon(p, tile, item, style, icon * 0.28, icon * 0.46);
     // Several messages from the same app: a count badge on the icon, in the
     // dock's unread-badge red.
     if badge > 1 {
         let word = if badge > 9 { "9+".to_string() } else { badge.to_string() };
-        let st = TextStyle { size: 10.0, weight: 700, color: Rgba(0xFF, 0xFF, 0xFF, 0xFF), align: Align::Center, ..TextStyle::default() };
-        let w = (p.text_width(&word, &st).ceil() + 10.0).max(17.0);
-        let b = RectF { x: tile.x + tile.w - w / 2.0 - 3.0, y: tile.y - 5.0, w, h: 17.0 };
-        p.round_rect(b, 8.5, BADGE);
+        let bh = (icon * 0.39).clamp(14.0, 24.0);
+        let st = TextStyle { size: bh * 0.6, weight: 700, color: Rgba(0xFF, 0xFF, 0xFF, 0xFF), align: Align::Center, ..TextStyle::default() };
+        let w = (p.text_width(&word, &st).ceil() + bh * 0.55).max(bh);
+        let b = RectF { x: tile.x + tile.w - w / 2.0 - icon * 0.07, y: tile.y - bh * 0.28, w, h: bh };
+        p.round_rect(b, bh / 2.0, BADGE);
         p.text(&word, b, &st);
     }
 
-    let x = tile.x + tile.w + 12.0;
-    let w = r.w - x - 14.0;
+    let x = tile.x + tile.w + gap;
+    let w = (r.w - x - pad).max(0.0);
+    if w <= 0.0 {
+        return;
+    }
     let title = TextStyle { size: 13.0, weight: 600, color: style.text, ..TextStyle::default() };
-    p.text(app, RectF { x, y: 13.0, w, h: 20.0 }, &title);
+    let top = pad.min((r.h - 36.0).max(0.0) * 0.5);
+    p.text(app, RectF { x, y: top, w, h: 20.0 }, &title);
     if !line.is_empty() {
         let sub = TextStyle { size: 12.5, color: style.subtext, ..TextStyle::default() };
-        p.text(&line, RectF { x, y: 35.0, w, h: 18.0 }, &sub);
+        p.text(&line, RectF { x, y: top + 22.0, w, h: 18.0 }, &sub);
     }
 }
 
