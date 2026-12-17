@@ -266,12 +266,20 @@ pub fn enable() -> Outcome {
     }
     let Ok(exe) = std::env::current_exe() else { return Outcome::Failed("can't find the app".into()) };
     let Some(dir) = exe.parent().map(Path::to_path_buf) else { return Outcome::Failed("can't find the app's folder".into()) };
+    // The certificate comes first: if the administrator prompt is declined
+    // (or fails), nothing on disk has been changed yet.
+    if !trusted() {
+        match as_admin(TRUST) {
+            Outcome::Done => {}
+            other => return other,
+        }
+    }
     if !crate::notifications::listener::has_package_identity()
         && let Err(e) = patch_self(&exe, &dir)
     {
         return Outcome::Failed(e);
     }
-    register(&dir, true)
+    register(&dir, false)
 }
 
 /// A swapped-out exe from the last setup/enable goes at the next start.

@@ -196,4 +196,4 @@ Top of the screen	Top of the screen
 Where settings are kept, and the version	Where settings are kept, and the version
 Which screen edge it slides out from	Which screen edge it slides out from
 Windows hasn't allowed notification access. Turn it on for PixelPerch in Windows' settings.	Windows hasn't allowed notification access. Turn it on for PixelPerch in Windows' settings.
-Windows only hands notifications to apps with a package identity. One administrator question sets it up.	Windows only hands notifications to apps with a package identity. One administrator question sets it up.
+Windows only hands notifications to apps with a package identity. Enabling asks for an administrator once (click Yes), then PixelPerch restarts.	Windows only hands notifications to apps with a package identity. Enabling asks for an administrator once (click Yes), then PixelPerch restarts.
