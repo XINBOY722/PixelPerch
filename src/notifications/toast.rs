@@ -423,6 +423,13 @@ pub fn icon_ready(aumid: &str) {
 /// muted, and allowed to pop up by Windows' own settings.
 pub fn on_notifications(items: &[NotifItem], cfg: &Config) {
     let primed = PRIMED.get();
+    crate::notifications::debug_note(&format!(
+        "on_notifications: primed={primed} enabled={} bubbles={} items={}",
+        cfg.notifications.enabled, cfg.notifications.bubbles, items.len()
+    ));
+    for i in items {
+        crate::notifications::debug_note(&format!("  item id={} at={} app={:?} aumid={:?} title={:?} body={:?}", i.id, i.at_ms, i.app, i.aumid, i.title, i.body));
+    }
     let fresh: Vec<NotifItem> = SEEN.with(|seen| {
         let seen = seen.borrow();
         if !primed || !cfg.notifications.enabled || !cfg.notifications.bubbles {
@@ -430,18 +437,29 @@ pub fn on_notifications(items: &[NotifItem], cfg: &Config) {
         } else {
             items
                 .iter()
-                .filter(|i| !seen.contains(&i.id))
-                .filter(|i| {
+                .filter_map(|i| {
+                    if seen.contains(&i.id) {
+                        return None;
+                    }
                     if is_muted(&i.app, &cfg.notifications.muted_apps) {
-                        return false;
+                        crate::notifications::debug_note(&format!("  blocked muted: id={} app={:?}", i.id, i.app));
+                        return None;
                     }
                     let allowed = windows_settings::for_app(&i.aumid);
-                    allowed != Allowed::Nothing && windows_settings::pops(allowed, cfg.notifications.without_banners)
+                    if allowed == Allowed::Nothing {
+                        crate::notifications::debug_note(&format!("  blocked windows-off: id={} app={:?} aumid={:?}", i.id, i.app, i.aumid));
+                        return None;
+                    }
+                    if !windows_settings::pops(allowed, cfg.notifications.without_banners) {
+                        crate::notifications::debug_note(&format!("  blocked banner-off: id={} app={:?} aumid={:?} allowed={allowed:?}", i.id, i.app, i.aumid));
+                        return None;
+                    }
+                    Some(i.clone())
                 })
-                .cloned()
                 .collect()
         }
     });
+    crate::notifications::debug_note(&format!("  fresh={}", fresh.len()));
     SEEN.with(|s| *s.borrow_mut() = items.iter().map(|i| i.id).collect());
     PRIMED.set(true);
     let pos = cfg.notifications.position;
