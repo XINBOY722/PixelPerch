@@ -1,9 +1,10 @@
 //! Windows notifications: badges on the dock and the pop-up bubble.
 
 pub mod listener;
+pub mod open;
+pub mod sound;
 pub mod store;
 pub mod toast;
-pub mod weixin;
 pub mod windows_settings;
 
 use std::sync::atomic::{AtomicU8, Ordering};

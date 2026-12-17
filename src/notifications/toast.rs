@@ -17,7 +17,7 @@ use std::time::Instant;
 
 use windows::Foundation::Numerics::Vector2;
 use windows::UI::Composition::Desktop::DesktopWindowTarget;
-use windows::UI::Composition::{CompositionDrawingSurface, CompositionStretch, SpriteVisual};
+use windows::UI::Composition::{CompositionDrawingSurface, CompositionStretch, CompositionSurfaceBrush, SpriteVisual};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::WinRT::Composition::ICompositorDesktopInterop;
@@ -25,12 +25,13 @@ use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, GetSystemMetrics, HWND_TOPMOST, KillTimer, RegisterClassExW, SM_CXSCREEN, SM_CYSCREEN,
     SPI_GETWORKAREA, SWP_NOACTIVATE, SWP_NOSIZE, SW_HIDE, SW_SHOWNOACTIVATE, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS,
-    SetTimer, SetWindowPos, ShowWindow, SystemParametersInfoW, WM_NCDESTROY, WM_TIMER, WNDCLASSEXW, WS_EX_NOACTIVATE,
-    WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
+    SetTimer, SetWindowPos, ShowWindow, SystemParametersInfoW, WM_LBUTTONUP, WM_NCDESTROY, WM_TIMER, WNDCLASSEXW, WS_EX_NOACTIVATE,
+    WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
 };
 use windows::core::{HSTRING, Interface, PCWSTR, Result, w};
 
-use crate::config::{Backdrop, BubblePos, Config, Rgba, Theme};
+use crate::config::{Backdrop, BubblePos, BubbleStyle, Config, Rgba, Theme};
+use crate::events::{AppEvent, EventSender};
 use crate::i18n::tr;
 use crate::layout::RectF;
 use crate::notifications::store::{NotifItem, is_muted};
@@ -41,6 +42,9 @@ use crate::ui::painter::{Align, Painter, TextCache, TextStyle, draw_on};
 const CLASS: PCWSTR = w!("PixelPerchToast");
 const W_DIP: f32 = 380.0;
 const H_DIP: f32 = 76.0;
+/// The compact style: one line, icon and "app · message".
+const COMPACT_W_DIP: f32 = 292.0;
+const COMPACT_H_DIP: f32 = 46.0;
 const EDGE_DIP: f32 = 10.0;
 const SLIDE_MS: u64 = 220;
 const SHOW_MS: u64 = 4500;
@@ -52,6 +56,8 @@ const BADGE: Rgba = Rgba(0xE5, 0x39, 0x4B, 0xFF);
 
 thread_local! {
     static UI: RefCell<Option<Ui>> = const { RefCell::new(None) };
+    /// Where a click on the bubble goes (to bring its app forward).
+    static TX: RefCell<Option<EventSender>> = const { RefCell::new(None) };
     /// Notification ids already seen, so only new ones pop up.
     static SEEN: RefCell<HashSet<u32>> = RefCell::new(HashSet::new());
     /// False until the first list arrived (what was already there at start
@@ -77,13 +83,23 @@ struct Style {
     glass: bool,
     /// Glass theme with Windows' transparency off: a dense tint, no blur.
     dense: bool,
+    /// The compact one-line pill instead of the full card.
+    compact: bool,
 }
 
 fn style_of(cfg: &Config) -> Style {
     let t = cfg.active_theme();
     let glass_theme = matches!(t.backdrop, Backdrop::Glass);
     let see_through = glass_theme && crate::render::transparency_enabled();
-    Style { tint: t.tint, text: t.text, subtext: t.subtext, accent: t.accent, glass: see_through, dense: glass_theme && !see_through }
+    Style {
+        tint: t.tint,
+        text: t.text,
+        subtext: t.subtext,
+        accent: t.accent,
+        glass: see_through,
+        dense: glass_theme && !see_through,
+        compact: cfg.notifications.style == BubbleStyle::Compact,
+    }
 }
 
 impl Style {
@@ -112,12 +128,25 @@ struct Now {
     style: Style,
 }
 
+/// One drawable surface and its brush; `w`/`h` are physical pixels.
+struct Paint {
+    surface: CompositionDrawingSurface,
+    brush: CompositionSurfaceBrush,
+    w: i32,
+    h: i32,
+}
+
 struct Ui {
     hwnd: HWND,
     dev: RenderDevice,
     _target: DesktopWindowTarget,
     content: SpriteVisual,
-    surface: CompositionDrawingSurface,
+    card: Paint,
+    compact: Paint,
+    /// The window currently carries the compact surface and size.
+    compact_now: bool,
+    w_dip: f32,
+    h_dip: f32,
     text: TextCache,
     scale: f32,
     pos: BubblePos,
@@ -127,13 +156,23 @@ struct Ui {
 
 /// Creates the (hidden) bubble window. Call once on the UI thread, with a
 /// `RenderDevice` and a DispatcherQueue running.
-pub fn init(dev: &RenderDevice) {
+pub fn init(dev: &RenderDevice, tx: EventSender) {
     if UI.with(|u| u.borrow().is_some()) {
         return;
     }
+    TX.with(|t| *t.borrow_mut() = Some(tx));
     if let Err(e) = create(dev) {
         crate::log::debug(&format!("toast: {e}"));
     }
+}
+
+fn layer(dev: &RenderDevice, w: i32, h: i32) -> Result<Paint> {
+    let surface = dev.create_surface(w as f32, h as f32)?;
+    let brush = dev.compositor.CreateSurfaceBrushWithSurface(&surface)?;
+    brush.SetStretch(CompositionStretch::None)?;
+    brush.SetHorizontalAlignmentRatio(0.0)?;
+    brush.SetVerticalAlignmentRatio(0.0)?;
+    Ok(Paint { surface, brush, w, h })
 }
 
 fn create(dev: &RenderDevice) -> Result<()> {
@@ -148,7 +187,7 @@ fn create(dev: &RenderDevice) -> Result<()> {
         };
         let _ = RegisterClassExW(&wc);
         let hwnd = CreateWindowExW(
-            WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT | WS_EX_NOREDIRECTIONBITMAP,
+            WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_NOREDIRECTIONBITMAP,
             CLASS,
             &HSTRING::from("PixelPerch"),
             WS_POPUP,
@@ -169,23 +208,22 @@ fn create(dev: &RenderDevice) -> Result<()> {
         target.SetRoot(&root)?;
         let content = dev.compositor.CreateSpriteVisual()?;
         root.Children()?.InsertAtTop(&content)?;
-        let w = (W_DIP * scale).round();
-        let h = (H_DIP * scale).round();
-        let surface = dev.create_surface(w, h)?;
-        // The window is the surface's size (in physical pixels).
-        let _ = SetWindowPos(hwnd, Some(HWND_TOPMOST), 0, 0, w as i32, h as i32, SWP_NOACTIVATE);
-        let brush = dev.compositor.CreateSurfaceBrushWithSurface(&surface)?;
-        brush.SetStretch(CompositionStretch::None)?;
-        brush.SetHorizontalAlignmentRatio(0.0)?;
-        brush.SetVerticalAlignmentRatio(0.0)?;
-        content.SetBrush(&brush)?;
-        content.SetSize(Vector2 { x: w, y: h })?;
+        let card = layer(dev, (W_DIP * scale).round() as i32, (H_DIP * scale).round() as i32)?;
+        let compact = layer(dev, (COMPACT_W_DIP * scale).round() as i32, (COMPACT_H_DIP * scale).round() as i32)?;
+        // The window is the current surface's size (in physical pixels).
+        let _ = SetWindowPos(hwnd, Some(HWND_TOPMOST), 0, 0, card.w, card.h, SWP_NOACTIVATE);
+        content.SetBrush(&card.brush)?;
+        content.SetSize(Vector2 { x: card.w as f32, y: card.h as f32 })?;
         let ui = Ui {
             hwnd,
             dev: dev.clone(),
             _target: target,
             content,
-            surface,
+            card,
+            compact,
+            compact_now: false,
+            w_dip: W_DIP,
+            h_dip: H_DIP,
             text: TextCache::default(),
             scale,
             pos: BubblePos::Top,
@@ -199,6 +237,17 @@ fn create(dev: &RenderDevice) -> Result<()> {
 
 extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     match msg {
+        WM_LBUTTONUP => {
+            UI.with(|u| {
+                let mut slot = u.borrow_mut();
+                if let Some(ui) = slot.as_mut()
+                    && ui.hwnd == hwnd
+                {
+                    ui.clicked();
+                }
+            });
+            LRESULT(0)
+        }
         WM_TIMER => {
             UI.with(|u| {
                 let mut slot = u.borrow_mut();
@@ -223,8 +272,8 @@ impl Ui {
     /// work area, `EDGE_DIP` from its top or bottom edge.
     fn shown_origin(&self) -> (i32, i32) {
         let work = work_area();
-        let w = (W_DIP * self.scale).round() as i32;
-        let h = (H_DIP * self.scale).round() as i32;
+        let w = (self.w_dip * self.scale).round() as i32;
+        let h = (self.h_dip * self.scale).round() as i32;
         let x = work.left + (work.right - work.left - w) / 2;
         let gap = (EDGE_DIP * self.scale).round() as i32;
         let y = match self.pos {
@@ -237,7 +286,7 @@ impl Ui {
     /// Moves the window; `slide` is 0 (just off screen) to 1 (fully shown).
     fn place(&self, slide: f32) {
         let (x, y) = self.shown_origin();
-        let len = (H_DIP * self.scale).round() as i32 + (EDGE_DIP * self.scale).round() as i32 + 12;
+        let len = (self.h_dip * self.scale).round() as i32 + (EDGE_DIP * self.scale).round() as i32 + 12;
         let off = ((1.0 - slide).clamp(0.0, 1.0) * len as f32).round() as i32;
         let y = match self.pos {
             BubblePos::Top => y - off,
@@ -254,10 +303,49 @@ impl Ui {
         1 + self.queue.iter().filter(|(i, _, _)| i.app == item.app).count()
     }
 
+    /// Switches the window to the compact or full surface and size.
+    fn select_layer(&mut self, compact: bool) {
+        if self.compact_now == compact {
+            return;
+        }
+        self.compact_now = compact;
+        let (w_dip, h_dip, w, h) = if compact {
+            (COMPACT_W_DIP, COMPACT_H_DIP, self.compact.w, self.compact.h)
+        } else {
+            (W_DIP, H_DIP, self.card.w, self.card.h)
+        };
+        self.w_dip = w_dip;
+        self.h_dip = h_dip;
+        let brush = if compact { self.compact.brush.clone() } else { self.card.brush.clone() };
+        let _ = self.content.SetBrush(&brush);
+        let _ = self.content.SetSize(Vector2 { x: w as f32, y: h as f32 });
+        unsafe {
+            let _ = SetWindowPos(self.hwnd, Some(HWND_TOPMOST), 0, 0, w, h, SWP_NOACTIVATE);
+        }
+    }
+
+    /// A click on the bubble: brings its app forward and puts the bubble away.
+    fn clicked(&mut self) {
+        if let Some(now) = self.now.as_ref() {
+            let aumid = now.item.aumid.clone();
+            TX.with(|t| {
+                if let Some(tx) = t.borrow().as_ref() {
+                    let _ = tx.send(AppEvent::OpenApp { aumid });
+                }
+            });
+        }
+        self.finish();
+    }
+
     fn paint(&self, item: &NotifItem, style: &Style, badge: usize) {
         let theme = Theme { tint: style.tint, text: style.text, subtext: style.subtext, accent: style.accent, ..Theme::default() };
-        let r = RectF { x: 0.0, y: 0.0, w: W_DIP, h: H_DIP };
-        let res = draw_on(&self.surface, &self.dev.dwrite, &self.text, &theme, self.scale, |p| {
+        let (surface, w, h) = if style.compact {
+            (&self.compact.surface, COMPACT_W_DIP, COMPACT_H_DIP)
+        } else {
+            (&self.card.surface, W_DIP, H_DIP)
+        };
+        let r = RectF { x: 0.0, y: 0.0, w, h };
+        let res = draw_on(surface, &self.dev.dwrite, &self.text, &theme, self.scale, |p| {
             draw_card(p, r, item, style, badge);
         });
         if let Err(e) = res {
@@ -267,6 +355,7 @@ impl Ui {
 
     fn start(&mut self, item: NotifItem, pos: BubblePos, style: Style) {
         self.pos = pos;
+        self.select_layer(style.compact);
         let badge = self.badge_of(&item);
         self.paint(&item, &style, badge);
         self.place(0.0);
@@ -342,21 +431,61 @@ fn work_area() -> RECT {
     }
 }
 
-fn draw_card(p: &mut Painter, r: RectF, item: &NotifItem, style: &Style, badge: usize) {
-    // The dock's own colours: its glass tint, its text and accent colours.
-    p.round_rect(r, 16.0, style.fill());
-    p.sheen(r, 16.0, style.text, 0x12);
-    p.round_rect_stroke(r, 16.0, 1.0, style.outline());
-
-    // The app's own picture, or a bell tile until it is read (or if it has none).
-    let tile = RectF { x: 14.0, y: (H_DIP - 44.0) / 2.0, w: 44.0, h: 44.0 };
+/// The app's own picture in `tile`, or a bell tile until it is read (or if
+/// the app has none).
+fn app_icon(p: &mut Painter, tile: RectF, item: &NotifItem, style: &Style, radius: f32, bell: f32) {
     match crate::ui::app_icons::get(&item.aumid) {
-        Some(bmp) => p.image(&bmp, tile, 12.0),
+        Some(bmp) => p.image(&bmp, tile, radius * 0.75),
         None => {
-            p.round_rect(tile, 12.0, Rgba(style.accent.0, style.accent.1, style.accent.2, 0x33));
-            p.icon(GLYPH_BELL, tile, 20.0, style.accent);
+            p.round_rect(tile, radius, Rgba(style.accent.0, style.accent.1, style.accent.2, 0x33));
+            p.icon(GLYPH_BELL, tile, bell, style.accent);
         }
     }
+}
+
+/// The (app, line) a bubble shows: the app name and its combined title/body.
+fn texts(item: &NotifItem) -> (&str, String) {
+    let app = if item.app.trim().is_empty() { tr("Notification") } else { item.app.trim() };
+    let first = item.body.lines().next().unwrap_or("").trim();
+    let head = item.title.trim();
+    let line = match (head.is_empty(), first.is_empty()) {
+        (false, false) => format!("{head} — {first}"),
+        (false, true) => head.to_string(),
+        (true, false) => first.to_string(),
+        _ => String::new(),
+    };
+    (app, line)
+}
+
+fn draw_card(p: &mut Painter, r: RectF, item: &NotifItem, style: &Style, badge: usize) {
+    // The dock's own colours: its glass tint, its text and accent colours.
+    let radius = if style.compact { r.h / 2.0 } else { 16.0 };
+    p.round_rect(r, radius, style.fill());
+    p.sheen(r, radius, style.text, 0x12);
+    p.round_rect_stroke(r, radius, 1.0, style.outline());
+    let (app, line) = texts(item);
+
+    if style.compact {
+        // One line: icon, then "app · message".
+        let size = 26.0;
+        let tile = RectF { x: 10.0, y: (r.h - size) / 2.0, w: size, h: size };
+        app_icon(p, tile, item, style, 8.0, 13.0);
+        if badge > 1 {
+            let word = if badge > 9 { "9+".to_string() } else { badge.to_string() };
+            let st = TextStyle { size: 9.5, weight: 700, color: Rgba(0xFF, 0xFF, 0xFF, 0xFF), align: Align::Center, ..TextStyle::default() };
+            let w = (p.text_width(&word, &st).ceil() + 8.0).max(15.0);
+            let b = RectF { x: tile.x + tile.w - w / 2.0 - 2.0, y: tile.y - 4.0, w, h: 15.0 };
+            p.round_rect(b, 7.5, BADGE);
+            p.text(&word, b, &st);
+        }
+        let text = if line.is_empty() { app.to_string() } else { format!("{app} · {line}") };
+        let st = TextStyle { size: 13.0, weight: 500, color: style.text, ..TextStyle::default() };
+        p.text(&text, RectF { x: tile.x + tile.w + 9.0, y: (r.h - 18.0) / 2.0, w: r.w - tile.x - tile.w - 9.0 - 12.0, h: 18.0 }, &st);
+        return;
+    }
+
+    let tile = RectF { x: 14.0, y: (r.h - 44.0) / 2.0, w: 44.0, h: 44.0 };
+    app_icon(p, tile, item, style, 12.0, 20.0);
     // Several messages from the same app: a count badge on the icon, in the
     // dock's unread-badge red.
     if badge > 1 {
@@ -369,18 +498,9 @@ fn draw_card(p: &mut Painter, r: RectF, item: &NotifItem, style: &Style, badge: 
     }
 
     let x = tile.x + tile.w + 12.0;
-    let w = W_DIP - x - 14.0;
-    let app = if item.app.trim().is_empty() { tr("Notification") } else { item.app.trim() };
+    let w = r.w - x - 14.0;
     let title = TextStyle { size: 13.0, weight: 600, color: style.text, ..TextStyle::default() };
     p.text(app, RectF { x, y: 13.0, w, h: 20.0 }, &title);
-    let first = item.body.lines().next().unwrap_or("").trim();
-    let head = item.title.trim();
-    let line = match (head.is_empty(), first.is_empty()) {
-        (false, false) => format!("{head} — {first}"),
-        (false, true) => head.to_string(),
-        (true, false) => first.to_string(),
-        _ => String::new(),
-    };
     if !line.is_empty() {
         let sub = TextStyle { size: 12.5, color: style.subtext, ..TextStyle::default() };
         p.text(&line, RectF { x, y: 35.0, w, h: 18.0 }, &sub);
@@ -516,21 +636,30 @@ pub fn balloon(exe: &str, app_hint: &str, title: &str, body: &str, cfg: &Config)
     push(item, cfg.notifications.position, style_of(cfg));
 }
 
-/// WeChat's message sound, turned into a bubble: WeChat never pops anything
-/// up for a new message in the background, so its sound is the only cue.
-/// WeChat doesn't tell Windows who wrote or what was said, so the bubble
-/// shows WeChat's own icon and name with "New message".
-pub fn wechat_ping(exe: &str, cfg: &Config) {
+/// A watched program's message sound (`notifications.sound_apps`, WeChat
+/// by default), turned into a bubble: WeChat never pops anything up for a
+/// new message in the background, so its sound is the only cue. It doesn't
+/// tell Windows who wrote or what was said, so the bubble shows the app's
+/// own icon and name with "New message".
+pub fn sound_ping(exe: &str, cfg: &Config) {
     let on = cfg.notifications.enabled && cfg.notifications.bubbles;
-    crate::notifications::debug_note(&format!("toast::wechat_ping on={on} exe={exe:?}"));
+    crate::notifications::debug_note(&format!("toast::sound_ping on={on} exe={exe:?}"));
     if !on {
         return;
     }
-    let app = tr("WeChat");
-    if is_muted(app, &cfg.notifications.muted_apps) || is_muted("Weixin", &cfg.notifications.muted_apps) {
+    let file = std::path::Path::new(exe).file_stem().and_then(|s| s.to_str()).unwrap_or("");
+    let app = if file.eq_ignore_ascii_case("weixin") || file.eq_ignore_ascii_case("wechat") {
+        tr("WeChat").to_string()
+    } else {
+        crate::taskmgr::sys::file_description(exe)
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| file.to_string())
+    };
+    if is_muted(&app, &cfg.notifications.muted_apps) || is_muted(file, &cfg.notifications.muted_apps) {
         return;
     }
-    let item = NotifItem { id: 0, aumid: exe.to_string(), app: app.to_string(), title: String::new(), body: tr("New message").to_string(), at_ms: 0 };
+    let item = NotifItem { id: 0, aumid: exe.to_string(), app, title: String::new(), body: tr("New message").to_string(), at_ms: 0 };
     push(item, cfg.notifications.position, style_of(cfg));
 }
 

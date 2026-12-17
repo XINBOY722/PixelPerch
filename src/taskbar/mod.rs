@@ -409,6 +409,52 @@ fn sync_slot(slot: &mut Option<Host>, cfg: &Config, dev: &RenderDevice, tx: &Eve
 }
 
 /// Events the bar reacts to.
+/// Brings the app `exe` to the front from a notification bubble: a window
+/// it already shows, then its tray icon (a left click, as on the dock),
+/// then starting the program again.
+pub fn activate_exe(exe: &str) -> bool {
+    struct Search<'a> {
+        exe: &'a str,
+        found: Option<windows::Win32::Foundation::HWND>,
+    }
+    unsafe extern "system" fn each(h: windows::Win32::Foundation::HWND, l: LPARAM) -> windows::core::BOOL {
+        let s = unsafe { &mut *(l.0 as *mut Search) };
+        if !unsafe { windows::Win32::UI::WindowsAndMessaging::IsWindowVisible(h) }.as_bool() {
+            return true.into();
+        }
+        let mut pid = 0u32;
+        unsafe {
+            windows::Win32::UI::WindowsAndMessaging::GetWindowThreadProcessId(h, Some(&mut pid));
+        }
+        if crate::taskmgr::sys::exe_path(pid).is_some_and(|p| p.eq_ignore_ascii_case(s.exe)) {
+            s.found = Some(h);
+            return false.into();
+        }
+        true.into()
+    }
+    let mut s = Search { exe, found: None };
+    unsafe {
+        let _ = windows::Win32::UI::WindowsAndMessaging::EnumWindows(Some(each), LPARAM(&mut s as *mut _ as isize));
+    }
+    if let Some(h) = s.found {
+        unsafe {
+            use windows::Win32::UI::WindowsAndMessaging::{SW_RESTORE, SW_SHOW, SetForegroundWindow, ShowWindow};
+            let _ = ShowWindow(h, SW_RESTORE);
+            let _ = ShowWindow(h, SW_SHOW);
+            let _ = SetForegroundWindow(h);
+        }
+        return true;
+    }
+    if enter(|host| host.as_mut().is_some_and(|h| h.click_tray_of(exe))).unwrap_or(false) {
+        return true;
+    }
+    if std::path::Path::new(exe).is_file() {
+        crate::controls::system::open(exe);
+        return true;
+    }
+    false
+}
+
 pub fn on_event(e: &AppEvent) {
     match e {
         AppEvent::TrayChanged => run(Deferred::Tray),

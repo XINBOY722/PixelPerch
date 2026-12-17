@@ -56,6 +56,23 @@ fn cursor() -> (i32, i32) {
     (p.x, p.y)
 }
 
+impl Host {
+    /// Left-clicks the tray icon of `exe` (what a click on the dock does),
+    /// opening the app's window when the app keeps itself in the tray.
+    pub(super) fn click_tray_of(&mut self, exe: &str) -> bool {
+        let icon = self
+            .tray_view
+            .shown
+            .iter()
+            .chain(self.tray_view.more.iter())
+            .find(|i| i.exe.eq_ignore_ascii_case(exe))
+            .cloned();
+        let Some(icon) = icon else { return false };
+        self.tip.hide();
+        post_click(&icon, TrayClick::Left, cursor())
+    }
+}
+
 fn point(lp: LPARAM) -> (i32, i32) {
     ((lp.0 & 0xFFFF) as i16 as i32, ((lp.0 >> 16) & 0xFFFF) as i16 as i32)
 }

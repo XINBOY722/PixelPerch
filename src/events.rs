@@ -59,9 +59,12 @@ pub enum AppEvent {
     /// new-message notice. `exe` is the program that owns the tray icon,
     /// `app` its tray tooltip (its usual display name, if any).
     Balloon { exe: String, app: String, title: String, body: String },
-    /// WeChat's message sound was heard while WeChat was in the background
-    /// (it never pops anything up itself). `exe` is WeChat's program.
-    WeChatPing { exe: String },
+    /// A watched program's message sound was heard while it was in the
+    /// background (WeChat never pops anything up itself). `exe` is its
+    /// program, named by `notifications.sound_apps`.
+    SoundPing { exe: String },
+    /// A notification bubble was clicked: bring its app forward.
+    OpenApp { aumid: String },
     /// A command picked from the dock's own menu (as from the tray icon's).
     Run(crate::window::tray::TrayCommand),
     /// An app added, changed or removed a tray icon.

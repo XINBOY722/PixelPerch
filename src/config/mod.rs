@@ -435,12 +435,37 @@ pub struct NotificationsCfg {
     pub bubbles: bool,
     /// Which edge the bubble slides out from.
     pub position: BubblePos,
+    /// Full card with app name and text, or a compact one-line pill.
+    pub style: BubbleStyle,
+    /// Programs that only play a sound for a new message; hearing one of
+    /// them while it is in the background becomes a bubble. File names
+    /// (`weixin.exe`, `qq.exe`, …). Default: WeChat.
+    pub sound_apps: Vec<String>,
 }
 
 impl Default for NotificationsCfg {
     fn default() -> Self {
-        Self { enabled: true, muted_apps: Vec::new(), without_banners: false, bubbles: true, position: BubblePos::default() }
+        Self {
+            enabled: true,
+            muted_apps: Vec::new(),
+            without_banners: false,
+            bubbles: true,
+            position: BubblePos::default(),
+            style: BubbleStyle::default(),
+            sound_apps: vec!["weixin.exe".into()],
+        }
     }
+}
+
+/// How a new-notification bubble looks.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum BubbleStyle {
+    /// The full card: app icon and name on the first line, message on the second.
+    #[default]
+    Card,
+    /// A compact single-line pill: icon and "app · message".
+    Compact,
 }
 
 /// Which screen edge a new-notification bubble slides out from.
