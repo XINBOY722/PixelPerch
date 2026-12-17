@@ -1,8 +1,3 @@
-//! The Settings window: every config option as a switch, choice or slider.
+//! Editing single keys in config.toml (used by the dock menu).
 
-pub mod apps;
-pub mod calendars;
 pub mod edit;
-pub mod model;
-pub mod widgets;
-pub mod window;

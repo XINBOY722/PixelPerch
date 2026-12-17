@@ -30,7 +30,15 @@ use windows::core::{HSTRING, Interface, Result, w};
 use crate::config::{Rgba, Theme};
 use crate::i18n::Lang;
 use crate::layout::RectF;
-use crate::ui::hover::Shape;
+
+/// A rounded rectangle the compositor may light up under the pointer.
+#[derive(Clone, Copy, Debug)]
+pub struct Shape {
+    pub rect: RectF,
+    pub radius: f32,
+    /// The panel named it as the place for the light.
+    pub meant: bool,
+}
 
 /// Drawings are this many units wide and high.
 const SVG_SIDE: f32 = 24.0;

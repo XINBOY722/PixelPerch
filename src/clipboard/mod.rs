@@ -1,6 +1,3 @@
-pub mod dragout;
-pub mod imaging;
-pub mod panel;
-pub mod secret;
-pub mod store;
+//! Dropped files onto the dock.
+
 pub mod watch;

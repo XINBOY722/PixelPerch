@@ -145,19 +145,6 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
     }
 }
 
-/// Lets mouse input pass through the window to whatever is underneath
-/// (closed island) or catches it again (open island).
-pub fn set_click_through(hwnd: HWND, on: bool) {
-    unsafe {
-        let ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
-        let t = WS_EX_TRANSPARENT.0 as isize;
-        let new = if on { ex | t } else { ex & !t };
-        if new != ex {
-            SetWindowLongPtrW(hwnd, GWL_EXSTYLE, new);
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

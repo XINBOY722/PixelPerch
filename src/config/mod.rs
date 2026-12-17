@@ -14,8 +14,23 @@ use std::sync::Mutex;
 
 use serde::{Deserialize, Deserializer};
 
-use crate::wallpaper::sources::Section;
 use crate::window::hotkeys::Hotkey;
+
+/// Where a daily desktop picture would come from (kept for config compatibility).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum Section {
+    #[default]
+    Calm,
+    Anime,
+    Ghibli,
+    Nature,
+    Space,
+    City,
+    Minimal,
+    Today,
+    Photos,
+}
 
 /// An RGBA colour, written in the config as `"#RRGGBB"` or `"#RRGGBBAA"`.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]

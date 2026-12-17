@@ -1,7 +1,5 @@
-//! Windows notifications mirrored into the island.
+//! Windows notifications: badges on the dock.
 
 pub mod listener;
-pub mod windows_settings;
-pub mod panel;
 pub mod store;
-pub mod swipe;
+pub mod windows_settings;
