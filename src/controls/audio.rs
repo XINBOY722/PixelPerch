@@ -2,9 +2,10 @@
 
 use windows::Win32::Devices::FunctionDiscovery::PKEY_Device_FriendlyName;
 use windows::Win32::Media::Audio::Endpoints::IAudioEndpointVolume;
+use windows::Win32::Media::Audio::Endpoints::IAudioMeterInformation;
 use windows::Win32::Foundation::S_OK;
 use windows::Win32::Media::Audio::{
-    AudioSessionStateExpired, DEVICE_STATE_ACTIVE, EDataFlow, IAudioSessionControl2, IAudioSessionManager2, IMMDevice,
+    AudioSessionStateActive, AudioSessionStateExpired, DEVICE_STATE_ACTIVE, EDataFlow, IAudioSessionControl2, IAudioSessionManager2, IMMDevice,
     IMMDeviceEnumerator, ISimpleAudioVolume, MMDeviceEnumerator, eCapture, eConsole, eRender,
 };
 use windows::Win32::System::Com::{CLSCTX_ALL, CoCreateInstance, CoTaskMemFree, STGM_READ};
@@ -101,6 +102,46 @@ impl Audio {
     /// The apps playing through the default speakers, each with its level.
     pub fn apps(&self) -> Vec<AppVolume> {
         app_rows(self.sessions().into_iter().map(|(s, _)| s).collect())
+    }
+
+    /// Programs that are sounding right now: their program path and the
+    /// loudest session's peak (0..=1). Unlike `apps` this is live output
+    /// (a message sound, a call), not the app's set volume.
+    pub fn playing(&self) -> Vec<(String, f32)> {
+        let Ok(device) = (unsafe { self.enumerator.GetDefaultAudioEndpoint(eRender, eConsole) }) else { return Vec::new() };
+        let manager: IAudioSessionManager2 = match unsafe { device.Activate(CLSCTX_ALL, None) } {
+            Ok(m) => m,
+            Err(_) => return Vec::new(),
+        };
+        let Ok(list) = (unsafe { manager.GetSessionEnumerator() }) else { return Vec::new() };
+        let n = unsafe { list.GetCount() }.unwrap_or(0);
+        let mut out: Vec<(String, f32)> = Vec::new();
+        for i in 0..n {
+            let Ok(ctrl) = (unsafe { list.GetSession(i) }) else { continue };
+            let Ok(c2) = ctrl.cast::<IAudioSessionControl2>() else { continue };
+            if unsafe { c2.IsSystemSoundsSession() } == S_OK {
+                continue;
+            }
+            if unsafe { c2.GetState() }.ok() != Some(AudioSessionStateActive) {
+                continue;
+            }
+            let Ok(pid) = (unsafe { c2.GetProcessId() }) else { continue };
+            let Some(key) = crate::taskmgr::sys::exe_path(pid) else { continue };
+            let peak = ctrl
+                .cast::<IAudioMeterInformation>()
+                .ok()
+                .and_then(|m| unsafe { m.GetPeakValue() }.ok())
+                .unwrap_or(0.0);
+            if peak <= 0.0005 {
+                continue;
+            }
+            match out.iter_mut().find(|(k, _)| k.eq_ignore_ascii_case(&key)) {
+                Some((_, p)) if peak > *p => *p = peak,
+                Some(_) => {}
+                None => out.push((key, peak)),
+            }
+        }
+        out
     }
 
     /// Sets every session of the program `key` to `v` (0..=1).

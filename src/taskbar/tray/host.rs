@@ -23,7 +23,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 use windows::core::{PCWSTR, w};
 
-use super::parse::{NIF_ICON, NIM_ADD, TrayId, TrayMsg, parse_icon_query, parse_tray};
+use super::parse::{NIF_ICON, NIF_INFO, NIM_ADD, NIM_MODIFY, TrayId, TrayMsg, parse_icon_query, parse_tray};
 use super::store::{TrayIcon, TrayStore};
 use super::{held, settings};
 use super::wide_handle;
@@ -431,13 +431,36 @@ fn on_copydata(wp: WPARAM, lp: LPARAM) -> LRESULT {
 }
 
 /// One `Shell_NotifyIcon` call: kept for our bar, then passed on so
-/// Windows' taskbar keeps the same icons.
+/// Windows' taskbar keeps the same icons. A balloon (`NIF_INFO` on
+/// `NIM_MODIFY`) is turned into our notification bubble instead (WeChat's
+/// message notices come this way), so it isn't passed on to Explorer as
+/// well. Other operations that still carry stale flags (e.g. `NIM_DELETE`
+/// with an old `uFlags`) are not balloons.
 fn on_icon(m: &TrayMsg, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    let balloon = m.op == NIM_MODIFY && m.flags & NIF_INFO != 0 && !m.info.trim().is_empty();
     let icon = if m.flags & NIF_ICON != 0 && m.icon != 0 { copy_icon(m.icon) } else { None };
-    let exe = if m.op == NIM_ADD { exe_of(m.hwnd) } else { String::new() };
+    let exe = if m.op == NIM_ADD || balloon { exe_of(m.hwnd) } else { String::new() };
     let Some((accepted, changed)) = SHARED.with_borrow(|s| s.as_ref().map(|s| lock(&s.store).apply(m, icon, &exe))) else {
         return forward(WM_COPYDATA, wp, lp);
     };
+    if balloon && crate::notifications::takes_balloons() {
+        let (title, body) = (m.info_title.trim().to_string(), m.info.trim().to_string());
+        let app = SHARED.with_borrow(|s| {
+            s.as_ref()
+                .and_then(|s| lock(&s.store).icons().iter().find(|t| t.id == m.id()).map(|t| t.tip.clone()))
+                .unwrap_or_default()
+        });
+        crate::notifications::debug_note(&format!("balloon: exe={exe:?} app={app:?} title={title:?} body={body:?}"));
+        SHARED.with_borrow(|s| {
+            if let Some(s) = s {
+                let _ = s.tx.send(AppEvent::Balloon { exe, app, title, body });
+            }
+        });
+        if changed {
+            SHARED.with_borrow(|s| s.iter().for_each(|s| s.tx.send(AppEvent::TrayChanged)));
+        }
+        return LRESULT(1);
+    }
     forward(WM_COPYDATA, wp, lp);
     if changed {
         SHARED.with_borrow(|s| s.iter().for_each(|s| s.tx.send(AppEvent::TrayChanged)));

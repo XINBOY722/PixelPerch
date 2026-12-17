@@ -481,6 +481,59 @@ pub fn shutdown() {
     }
 }
 
+/// A tray-icon balloon (e.g. WeChat's new-message notice) as a bubble:
+/// the app's own name and icon, with the balloon's heading and text.
+pub fn balloon(exe: &str, app_hint: &str, title: &str, body: &str, cfg: &Config) {
+    let on = cfg.notifications.enabled && cfg.notifications.bubbles;
+    crate::notifications::debug_note(&format!("toast::balloon on={on} exe={exe:?} app_hint={app_hint:?} title={title:?} body={body:?}"));
+    if !on {
+        return;
+    }
+    let file = std::path::Path::new(exe).file_stem().and_then(|s| s.to_str()).unwrap_or("");
+    // The tray tooltip is the name people know (微信, not "Weixin"); some
+    // apps put a status after a dash there.
+    let hint = app_hint.split(" - ").next().unwrap_or("").trim();
+    let app = if !hint.is_empty() {
+        hint.to_string()
+    } else {
+        crate::taskmgr::sys::file_description(exe)
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| file.to_string())
+    };
+    if is_muted(&app, &cfg.notifications.muted_apps) || is_muted(file, &cfg.notifications.muted_apps) {
+        return;
+    }
+    // WeChat-style balloons repeat the app name as their heading; don't
+    // print it twice.
+    let head = title.trim();
+    let head = if head.eq_ignore_ascii_case(&app) || head.eq_ignore_ascii_case(file) { "" } else { head };
+    let body = body.trim();
+    if head.is_empty() && body.is_empty() {
+        return;
+    }
+    let item = NotifItem { id: 0, aumid: exe.to_string(), app, title: head.to_string(), body: body.to_string(), at_ms: 0 };
+    push(item, cfg.notifications.position, style_of(cfg));
+}
+
+/// WeChat's message sound, turned into a bubble: WeChat never pops anything
+/// up for a new message in the background, so its sound is the only cue.
+/// WeChat doesn't tell Windows who wrote or what was said, so the bubble
+/// shows WeChat's own icon and name with "New message".
+pub fn wechat_ping(exe: &str, cfg: &Config) {
+    let on = cfg.notifications.enabled && cfg.notifications.bubbles;
+    crate::notifications::debug_note(&format!("toast::wechat_ping on={on} exe={exe:?}"));
+    if !on {
+        return;
+    }
+    let app = tr("WeChat");
+    if is_muted(app, &cfg.notifications.muted_apps) || is_muted("Weixin", &cfg.notifications.muted_apps) {
+        return;
+    }
+    let item = NotifItem { id: 0, aumid: exe.to_string(), app: app.to_string(), title: String::new(), body: tr("New message").to_string(), at_ms: 0 };
+    push(item, cfg.notifications.position, style_of(cfg));
+}
+
 /// Three made-up notifications (`--test-notify`), to see the bubble, the
 /// queue and the count badge without waiting for an app to send something.
 pub fn demo(cfg: &Config) {
