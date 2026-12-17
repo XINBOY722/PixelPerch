@@ -19,8 +19,10 @@ use windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow;
 use crate::controls::audio::Audio;
 use crate::events::{AppEvent, EventSender};
 
-/// How often the speakers' sessions are looked at.
-const POLL: Duration = Duration::from_millis(90);
+/// How often the speakers' sessions are looked at. WeChat's message sound
+/// is about a second long, so 250 ms still catches it with room to spare
+/// while enumerating the sessions four times less often.
+const POLL: Duration = Duration::from_millis(250);
 /// This much silence ends a sound (WeChat's message sound is about a
 /// second; the gap below keeps one sound from counting twice).
 const QUIET: Duration = Duration::from_millis(450);

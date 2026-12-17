@@ -18,11 +18,26 @@ use crate::taskbar::pins::valid_app_id;
 
 /// Pictures are read at this size (px) and drawn smaller.
 const PX: i32 = 64;
+/// Most apps' icons kept in memory; older ones are dropped (and re-read if
+/// they bubble again), so the cache stays small however many apps notify.
+const KEEP: usize = 64;
 
 thread_local! {
     /// None: asked for, or the app has no picture.
     static ICONS: RefCell<HashMap<String, Option<ID2D1Bitmap1>>> = RefCell::new(HashMap::new());
     static ASK: RefCell<Option<Sender<String>>> = const { RefCell::new(None) };
+}
+
+/// Drops entries beyond `KEEP` (the least recently added first). One picture
+/// is 16 KB (64 px), so the cache tops out around a megabyte.
+fn trim(icons: &mut HashMap<String, Option<ID2D1Bitmap1>>) {
+    if icons.len() > KEEP {
+        let extra = icons.len() - KEEP;
+        let oldest: Vec<String> = icons.keys().take(extra).cloned().collect();
+        for key in oldest {
+            icons.remove(&key);
+        }
+    }
 }
 
 /// Where Windows keeps the picture of the app `aumid`; a `shell:` entry or
@@ -68,10 +83,14 @@ pub fn start(tx: EventSender) {
 /// The picture of `aumid` if it is ready; the first time, it is asked for.
 pub fn get(aumid: &str) -> Option<ID2D1Bitmap1> {
     ICONS.with_borrow_mut(|icons| {
-        if let Some(found) = icons.get(aumid) {
-            return found.clone();
+        if let Some(found) = icons.get(aumid).cloned() {
+            // Touched: move it to the back so it is dropped last.
+            icons.remove(aumid);
+            icons.insert(aumid.to_string(), found.clone());
+            return found;
         }
         icons.insert(aumid.to_string(), None);
+        trim(icons);
         ASK.with_borrow(|a| a.as_ref().map(|a| a.send(aumid.to_string())));
         None
     })
@@ -82,7 +101,9 @@ pub fn add(dev: &RenderDevice, aumid: String, size: (u32, u32), pixels: &[u8]) {
     match upload_pbgra(dev, size.0, size.1, pixels) {
         Ok(bmp) => {
             ICONS.with_borrow_mut(|icons| {
+                icons.remove(&aumid);
                 icons.insert(aumid, Some(bmp));
+                trim(icons);
             });
         }
         Err(e) => log::debug(&format!("app icon failed: {e}")),
