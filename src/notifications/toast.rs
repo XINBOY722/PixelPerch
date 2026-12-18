@@ -159,6 +159,10 @@ struct Now {
     phase: Phase,
     at: Instant,
     style: Style,
+    /// How many messages this bubble stands for (the count badge). Messages
+    /// from one app arriving in a burst are merged here rather than queued as
+    /// separate bubbles — otherwise each would slide out again in turn.
+    count: usize,
 }
 
 /// One drawable surface and its brush; `w`/`h` are physical pixels.
@@ -187,7 +191,10 @@ struct Ui {
     scale: f32,
     pos: BubblePos,
     now: Option<Now>,
-    queue: VecDeque<(NotifItem, BubblePos, Style)>,
+    /// Waiting bubbles: (message, edge, style, count). One entry per app — a
+    /// burst of messages from the same app bumps `count` instead of adding a
+    /// new entry, so it can't slide out several times.
+    queue: VecDeque<(NotifItem, BubblePos, Style, usize)>,
 }
 
 /// Creates the (hidden) bubble window. Call once on the UI thread, with a
@@ -327,12 +334,6 @@ impl Ui {
         }
     }
 
-    /// How many messages from `item`'s app it stands for: itself plus those
-    /// still queued.
-    fn badge_of(&self, item: &NotifItem) -> usize {
-        1 + self.queue.iter().filter(|(i, _, _)| i.app == item.app).count()
-    }
-
     /// A click on the bubble: brings its app forward and puts the bubble away.
     fn clicked(&mut self) {
         if let Some(now) = self.now.as_ref() {
@@ -390,7 +391,7 @@ impl Ui {
         true
     }
 
-    fn start(&mut self, item: NotifItem, pos: BubblePos, style: Style) {
+    fn start(&mut self, item: NotifItem, pos: BubblePos, style: Style, count: usize) {
         self.pos = pos;
         self.w_dip = style.width;
         self.h_dip = style.height;
@@ -398,19 +399,18 @@ impl Ui {
         if !self.ready_layer(&style) {
             // Couldn't make a surface: skip this one and try the next.
             self.now = None;
-            if let Some((item, pos, style)) = self.queue.pop_front() {
-                self.start(item, pos, style);
+            if let Some((item, pos, style, _)) = self.queue.pop_front() {
+                self.start(item, pos, style, 1);
             }
             return;
         }
-        let badge = self.badge_of(&item);
-        self.paint(&item, &style, badge);
+        self.paint(&item, &style, count);
         self.place(0.0);
         unsafe {
             let _ = ShowWindow(self.hwnd, SW_SHOWNOACTIVATE);
             SetTimer(Some(self.hwnd), TIMER, FRAME_MS, None);
         }
-        self.now = Some(Now { item, phase: Phase::In, at: Instant::now(), style });
+        self.now = Some(Now { item, phase: Phase::In, at: Instant::now(), style, count });
     }
 
     fn tick(&mut self) {
@@ -450,8 +450,8 @@ impl Ui {
             let _ = ShowWindow(self.hwnd, SW_HIDE);
         }
         self.now = None;
-        if let Some((item, pos, style)) = self.queue.pop_front() {
-            self.start(item, pos, style);
+        if let Some((item, pos, style, count)) = self.queue.pop_front() {
+            self.start(item, pos, style, count);
         }
     }
 }
@@ -565,23 +565,36 @@ fn draw_card(p: &mut Painter, r: RectF, item: &NotifItem, style: &Style, badge: 
     }
 }
 
-/// Shows `item` now, or queues it behind what is showing.
+/// Shows `item` now, or queues it behind what is showing. Messages from one
+/// app arriving in a burst are merged into a single bubble with a count
+/// badge: the first is shown, the rest bump the count (on screen or in the
+/// queue), none of them become a second bubble that slides out on its own.
 fn push(item: NotifItem, pos: BubblePos, style: Style) {
     UI.with(|u| {
         let mut slot = u.borrow_mut();
         let Some(ui) = slot.as_mut() else { return };
-        if ui.now.is_none() && ui.queue.is_empty() {
-            ui.start(item, pos, style);
+
+        // Same app as the bubble on screen: just grow its count in place.
+        let same_now = ui.now.as_ref().is_some_and(|n| n.item.app == item.app);
+        if same_now {
+            let now = ui.now.as_mut().unwrap();
+            now.count += 1;
+            let (it, st, badge) = (now.item.clone(), now.style, now.count);
+            ui.paint(&it, &st, badge);
             return;
         }
-        let same = ui.now.as_ref().is_some_and(|n| n.item.app == item.app);
-        ui.queue.push_back((item, pos, style));
-        if same {
-            // Another message from the same app: refresh the count badge.
-            let Some((it, st)) = ui.now.as_ref().map(|n| (n.item.clone(), n.style)) else { return };
-            let badge = ui.badge_of(&it);
-            ui.paint(&it, &st, badge);
+
+        // Same app already waiting: grow that entry's count, don't add one.
+        if let Some(q) = ui.queue.iter_mut().find(|(i, _, _, _)| i.app == item.app) {
+            q.3 += 1;
+            return;
         }
+
+        if ui.now.is_none() && ui.queue.is_empty() {
+            ui.start(item, pos, style, 1);
+            return;
+        }
+        ui.queue.push_back((item, pos, style, 1));
     });
 }
 
@@ -591,8 +604,7 @@ pub fn icon_ready(aumid: &str) {
     UI.with(|u| {
         let mut slot = u.borrow_mut();
         let Some(ui) = slot.as_mut() else { return };
-        let Some((it, st)) = ui.now.as_ref().and_then(|n| (n.item.aumid == aumid).then(|| (n.item.clone(), n.style))) else { return };
-        let badge = ui.badge_of(&it);
+        let Some((it, st, badge)) = ui.now.as_ref().and_then(|n| (n.item.aumid == aumid).then(|| (n.item.clone(), n.style, n.count))) else { return };
         ui.paint(&it, &st, badge);
     });
 }
@@ -617,6 +629,15 @@ pub fn on_notifications(items: &[NotifItem], cfg: &Config) {
                 .iter()
                 .filter_map(|i| {
                     if seen.contains(&i.id) {
+                        return None;
+                    }
+                    // A notification with no identity and no text is a ghost
+                    // (e.g. a stale test toast whose app no longer exists):
+                    // it would only show a blank card with no icon.
+                    if i.app.trim().is_empty() && i.aumid.trim().is_empty()
+                        && i.title.trim().is_empty() && i.body.trim().is_empty()
+                    {
+                        crate::notifications::debug_note(&format!("  skip ghost: id={}", i.id));
                         return None;
                     }
                     if is_muted(&i.app, &cfg.notifications.muted_apps) {
