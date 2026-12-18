@@ -172,6 +172,9 @@ enum Deferred {
     /// The volume changed (level, muted), or the speaker may be another
     /// one (`None`: read it again).
     Sound(Option<(f32, bool)>),
+    /// An app that never raises a Windows notification made its message
+    /// sound in the background: one more unread message on its badge.
+    SoundPing(String),
     /// Windows' own taskbar pins changed.
     Pins,
     /// The network connection changed.
@@ -361,6 +364,7 @@ fn run(job: Deferred) {
         Deferred::Battery => slot.iter_mut().for_each(Host::refresh_battery),
         Deferred::Mic => slot.iter_mut().for_each(Host::refresh_mic),
         Deferred::Sound(now) => slot.iter_mut().for_each(|h| h.refresh_sound(now)),
+        Deferred::SoundPing(exe) => slot.iter_mut().for_each(|h| h.on_sound_ping(&exe)),
         Deferred::Shell(code, lp) => slot.iter_mut().for_each(|h| h.on_shell(code, lp)),
         Deferred::Window(w) => slot.iter_mut().for_each(|h| h.on_window(w)),
         Deferred::Close(w) => slot.iter_mut().for_each(|h| h.on_close(w)),
@@ -464,6 +468,7 @@ pub fn on_event(e: &AppEvent) {
             run(Deferred::Sound(None));
         }
         AppEvent::Volume { level, muted } => run(Deferred::Sound(Some((*level, *muted)))),
+        AppEvent::SoundPing { exe } => run(Deferred::SoundPing(exe.clone())),
         AppEvent::Notifications(all) => {
             // An app turned off in Windows gets no badge either.
             use crate::notifications::windows_settings::{Allowed, for_app};
@@ -1090,6 +1095,15 @@ impl Host {
     fn on_notifications(&mut self, all: &[NotifItem]) {
         self.badges.update(all);
         self.saw_active();
+        self.redraw_all();
+    }
+
+    /// A watched app (WeChat) made its message sound in the background: add
+    /// one unread message to its badge. The sound watcher already decided the
+    /// app wasn't in front, so this is a genuine new message.
+    fn on_sound_ping(&mut self, exe: &str) {
+        crate::notifications::debug_note(&format!("badge: sound ping exe={exe:?}"));
+        self.badges.add_sound(exe);
         self.redraw_all();
     }
 
