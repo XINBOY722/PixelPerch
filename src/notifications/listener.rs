@@ -217,8 +217,11 @@ fn to_item(n: &UserNotification) -> windows::core::Result<NotifItem> {
         .and_then(|d| noted(id, "DisplayName", d.DisplayName()))
         .map(|s| s.to_string_lossy())
         .unwrap_or_default();
-    let aumid = info.as_ref().and_then(|i| noted(id, "AUMID", i.AppUserModelId())).map(|s| s.to_string_lossy()).unwrap_or_default();
-    let binding = noted(id, "Notification", n.Notification())
+    let mut aumid = info.as_ref().and_then(|i| noted(id, "AUMID", i.AppUserModelId())).map(|s| s.to_string_lossy()).unwrap_or_default();
+    let mut app = app;
+    let notification = noted(id, "Notification", n.Notification());
+    let binding = notification
+        .as_ref()
         .and_then(|nn| noted(id, "Visual", nn.Visual()))
         .and_then(|v| noted(id, "ToastGeneric", KnownNotificationBindings::ToastGeneric()).and_then(|k| noted(id, "GetBinding", v.GetBinding(&k))));
     let lines: Vec<String> = binding
@@ -226,6 +229,15 @@ fn to_item(n: &UserNotification) -> windows::core::Result<NotifItem> {
         .map(|els| els.into_iter().filter_map(|t| t.Text().ok()).map(|s| s.to_string_lossy()).collect())
         .unwrap_or_default();
     let (title, body) = split_text(&lines);
+    // Some WNS-pushed apps (Douyin) give no AppInfo at all, so `app` and
+    // `aumid` are empty and the bubble would show a generic bell. Recognise
+    // their toast text and use the real program's exe and name instead.
+    if app.is_empty() && aumid.is_empty()
+        && let Some((exe, name)) = super::identity::from_text(&title, &body)
+    {
+        aumid = exe;
+        app = name;
+    }
     let at_ms = noted(id, "CreationTime", n.CreationTime()).map(|t| winrt_time_to_unix_ms(t.universal_time)).unwrap_or(0);
     Ok(NotifItem { id, aumid, app, title, body, at_ms })
 }

@@ -1,5 +1,6 @@
 //! Windows notifications: badges on the dock and the pop-up bubble.
 
+pub mod identity;
 pub mod listener;
 pub mod open;
 pub mod sound;
