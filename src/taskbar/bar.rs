@@ -258,6 +258,9 @@ pub struct Bar {
     scene: Option<BarScene>,
     /// The part the highlight is on, to keep it there as the parts move.
     hovered: Option<BarHit>,
+    /// What the highlight was last put at (part, rect, colour), so a redraw
+    /// of the growing icons that changes nothing does not restart its spring.
+    hover_last: Option<(Option<BarHit>, Option<RectF>, Rgba)>,
     /// The strip the dock has along its edge (physical px).
     pub area: RectI,
     /// The strip Windows holds for this dock as an app bar, if any.
@@ -434,6 +437,7 @@ impl Bar {
             parts: DockParts::default(),
             hits: Vec::new(),
             hovered: None,
+            hover_last: None,
             lens: Lens::default(),
             scene: None,
             area,
@@ -769,12 +773,22 @@ impl Bar {
         self.hovered = part;
         let s = self.monitor.scale;
         let vertical = self.side.is_vertical();
-        // It glides straight to the size its icon is growing to.
+        // It glides straight to the size its icon is growing to. The cell
+        // keeps the thickness the dock is heading for while the lens is on,
+        // so the highlight's place and size stay put from frame to frame:
+        // only a moved pointer moves it (a spring restarted every frame of
+        // the lens would creep after the pointer, slow and heavy).
         let full = self.lens.on.then(|| self.thick + rest_swell() + BUMP);
         let cell = part.and_then(|hv| self.hits.iter().find(|(_, h)| *h == hv)).map(|(r, hit)| {
             let cell = match full {
-                Some(t) if vertical => RectF { x: 0.0, w: t, ..*r },
-                Some(t) => RectF { y: 0.0, h: t, ..*r },
+                Some(t) if vertical => {
+                    let mid = r.x + r.w / 2.0;
+                    RectF { x: mid - t / 2.0, w: t, ..*r }
+                }
+                Some(t) => {
+                    let mid = r.y + r.h / 2.0;
+                    RectF { y: mid - t / 2.0, h: t, ..*r }
+                }
                 None => *r,
             };
             let app = matches!(hit, BarHit::Start | BarHit::Search | BarHit::Task(_));
@@ -796,6 +810,10 @@ impl Bar {
             RectF { x: r.x * s, y: r.y * s, w: r.w * s, h: r.h * s }
         });
         let c = Rgba(theme.text.0, theme.text.1, theme.text.2, HOVER_ALPHA);
+        if self.hover_last == Some((part, cell, c)) {
+            return;
+        }
+        self.hover_last = Some((part, cell, c));
         if let Err(e) = self.visual.set_highlight(cell, HIGHLIGHT_RADIUS * s, c) {
             log::debug(&format!("taskbar hover failed: {e}"));
         }
