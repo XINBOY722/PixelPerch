@@ -4,6 +4,7 @@
 //! pointer rests on a button and closes it once the pointer has left both.
 
 use std::sync::{Once, OnceLock};
+use std::time::Instant;
 
 use windows::Foundation::Numerics::Vector2;
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
@@ -14,9 +15,9 @@ use windows::Win32::Graphics::Dwm::{
 };
 use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DestroyWindow, HWND_TOPMOST, IDC_ARROW, LoadCursorW, MA_NOACTIVATE, RegisterClassExW, SWP_NOACTIVATE,
-    SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW, SetWindowPos, WM_MOUSEACTIVATE, WNDCLASSEXW, WS_EX_NOACTIVATE, WS_EX_NOREDIRECTIONBITMAP,
-    WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+    CreateWindowExW, DefWindowProcW, DestroyWindow, HWND_TOPMOST, IDC_ARROW, KillTimer, LoadCursorW, MA_NOACTIVATE, RegisterClassExW,
+    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW, SetTimer, SetWindowPos, WM_MOUSEACTIVATE, WNDCLASSEXW, WS_EX_NOACTIVATE,
+    WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
 };
 use windows::core::{BOOL, PCSTR, PCWSTR, Result, w};
 
@@ -51,6 +52,19 @@ const HOVER_ALPHA: u8 = 0x24;
 
 const CARD_W: f32 = PIC_W + 2.0 * CARD_PAD;
 const CARD_H: f32 = TITLE_H + PIC_H + CARD_PAD;
+/// How long the previews take to spring out to their place, and how far
+/// (px) they start out toward their button.
+const SHOW_MS: f32 = 200.0;
+const SHOW_SLIDE: f32 = 14.0;
+const SHOW_FRAME_MS: u32 = 15;
+const TIMER_SHOW: usize = 1;
+
+/// The previews springing out: where they started (px from their place), and
+/// when.
+struct ShowAnim {
+    from: (i32, i32),
+    start: Instant,
+}
 
 /// One window's card (DIP, from the popup's corner).
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -184,6 +198,8 @@ pub struct Peek {
     /// The window shown through Aero Peek while hovering its thumbnail
     /// (Windows' own effect; the window's state is never changed).
     peeking: Option<HWND>,
+    /// While the previews are springing out to their place.
+    anim: Option<ShowAnim>,
     cards: Vec<Card>,
     visual: IslandVisual,
     scale: f32,
@@ -247,6 +263,7 @@ impl Peek {
             tracking: false,
             away: 0,
             peeking: None,
+            anim: None,
             cards,
             visual,
             scale: s,
@@ -286,9 +303,42 @@ impl Peek {
         }
     }
 
-    pub fn show(&self) {
+    /// Shows the previews, springing out from a little toward their button to
+    /// their place — the same feel the tip's pop gives. Only the window moves,
+    /// so the live thumbnails travel with it.
+    pub fn show(&mut self) {
+        let (dx, dy) = slide_from(self.rect, self.anchor);
+        self.anim = Some(ShowAnim { from: (dx, dy), start: Instant::now() });
         unsafe {
-            let _ = SetWindowPos(self.hwnd, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_SHOWWINDOW | SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+            let _ = SetWindowPos(
+                self.hwnd,
+                Some(HWND_TOPMOST),
+                self.rect.left + dx,
+                self.rect.top + dy,
+                0,
+                0,
+                SWP_NOSIZE | SWP_SHOWWINDOW | SWP_NOACTIVATE,
+            );
+            SetTimer(Some(self.hwnd), TIMER_SHOW, SHOW_FRAME_MS, None);
+        }
+    }
+
+    /// One frame of the spring-out; stops the timer once it has settled.
+    pub fn anim_step(&mut self) {
+        let Some(a) = &self.anim else { return };
+        let t = (a.start.elapsed().as_secs_f32() * 1000.0 / SHOW_MS).min(1.0);
+        let e = ease_out_back(t);
+        let off = |v: f32| (v * (1.0 - e)).round() as i32;
+        let (x, y) = (self.rect.left + off(a.from.0 as f32), self.rect.top + off(a.from.1 as f32));
+        let done = t >= 1.0;
+        unsafe {
+            let _ = SetWindowPos(self.hwnd, Some(HWND_TOPMOST), x, y, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE);
+            if done {
+                let _ = KillTimer(Some(self.hwnd), TIMER_SHOW);
+            }
+        }
+        if done {
+            self.anim = None;
         }
     }
 
@@ -359,6 +409,24 @@ fn live_preview(on: bool, target: HWND, sender: HWND) -> bool {
     unsafe { f(if on { 1 } else { 0 }, target, sender, 3, 0) >= 0 }
 }
 
+/// How far (px) and in which direction the previews start out: back toward
+/// their button.
+fn slide_from(rect: RectI, anchor: RectI) -> (i32, i32) {
+    let cx = (anchor.left + anchor.right) as f32 / 2.0 - (rect.left + rect.right) as f32 / 2.0;
+    let cy = (anchor.top + anchor.bottom) as f32 / 2.0 - (rect.top + rect.bottom) as f32 / 2.0;
+    let len = (cx * cx + cy * cy).sqrt().max(1.0);
+    ((cx / len * SHOW_SLIDE).round() as i32, (cy / len * SHOW_SLIDE).round() as i32)
+}
+
+/// Ease out with a little overshoot: shoots just past the place, then settles
+/// back on it.
+fn ease_out_back(t: f32) -> f32 {
+    const C1: f32 = 1.35;
+    let t = t.clamp(0.0, 1.0) - 1.0;
+    let c3 = C1 + 1.0;
+    1.0 + c3 * t * t * t + C1 * t * t
+}
+
 impl Drop for Peek {
     fn drop(&mut self) {
         self.set_peek(None);
@@ -410,5 +478,22 @@ mod tests {
         let (x, y) = mid(c[0].picture);
         assert_eq!(hit(&c, x, y), Some(PeekHit::Open(0)));
         assert_eq!(hit(&c, 1.0, 1.0), None);
+    }
+
+    #[test]
+    fn the_pop_starts_at_the_button_and_settles_on_its_place() {
+        // Ease-out with a gentle overshoot: starts at 0, passes 1 a little,
+        // and lands on 1.
+        assert!(ease_out_back(0.0).abs() < 1e-5);
+        assert!((ease_out_back(1.0) - 1.0).abs() < 1e-6);
+        let overshoot = (1..9).map(|i| ease_out_back(i as f32 / 10.0)).fold(0.0f32, f32::max);
+        assert!(overshoot > 1.0 && overshoot < 1.1, "{overshoot}");
+        // It starts back toward the button: the previews above a bottom
+        // dock start a little lower.
+        let peek = RectI { left: 552, top: 976, right: 780, bottom: 1136 };
+        let button = RectI { left: 640, top: 1144, right: 700, bottom: 1190 };
+        let (dx, dy) = slide_from(peek, button);
+        assert!(dy > 0 && dy <= SHOW_SLIDE as i32, "dy={dy}");
+        assert!(dx.abs() <= SHOW_SLIDE as i32);
     }
 }

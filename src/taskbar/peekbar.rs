@@ -2,7 +2,7 @@
 
 use windows::Win32::Foundation::{LPARAM, LRESULT, POINT};
 use windows::Win32::UI::Input::KeyboardAndMouse::{TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent};
-use windows::Win32::UI::WindowsAndMessaging::{GetCursorPos, KillTimer, SetTimer, WM_LBUTTONUP, WM_MBUTTONUP, WM_MOUSEMOVE};
+use windows::Win32::UI::WindowsAndMessaging::{GetCursorPos, KillTimer, SetTimer, WM_LBUTTONUP, WM_MBUTTONUP, WM_MOUSEMOVE, WM_TIMER};
 
 use super::bar::BarHit;
 use super::geometry::Side;
@@ -77,7 +77,7 @@ impl Host {
         self.tip.hide();
         let of = PeekOf { key: &key, bar: i, anchor, monitor: &mon, side: self.side, windows };
         match Peek::open(&self.dev, &self.theme, of) {
-            Ok(p) => {
+            Ok(mut p) => {
                 self.draw_peek(&p);
                 p.show();
                 self.peek = Some(p);
@@ -219,6 +219,7 @@ impl Host {
                 Some(PeekHit::Open(k) | PeekHit::Close(k)) => winwatch::close(p.windows[k]),
                 None => {}
             },
+            WM_TIMER => p.anim_step(),
             _ => return None,
         }
         Some(LRESULT(0))

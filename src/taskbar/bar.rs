@@ -1560,7 +1560,10 @@ mod tests {
         const FRAMES: u32 = 44;
         for i in 0..FRAMES {
             let strength = (i.min(FRAMES - 1 - i) as f32 / 4.0).min(1.0);
-            picture(&format!("film-dock-{i:03}"), THICK + 10.0, |w| Lens { at: w * (0.08 + 0.6 * i as f32 / (FRAMES - 1) as f32), strength, on: true });
+            picture(&format!("film-dock-{i:03}"), THICK + 10.0, |w| {
+                let at = w * (0.08 + 0.6 * i as f32 / (FRAMES - 1) as f32);
+                Lens { at, shown: at, strength, on: true }
+            });
         }
     }
 }
