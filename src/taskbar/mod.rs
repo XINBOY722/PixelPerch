@@ -1115,7 +1115,13 @@ impl Host {
             return;
         }
         let next = match at {
-            Some(px) if self.cfg.zoom => lens::Lens { at: px as f32 / b.monitor.scale, on: true, ..b.lens },
+            Some(px) if self.cfg.zoom => {
+                let at = px as f32 / b.monitor.scale;
+                // From rest it starts right at the pointer; moving along the
+                // dock the effect glides after it (see `Lens::step`).
+                let shown = if b.lens.strength <= 0.0 { at } else { b.lens.shown };
+                lens::Lens { at, shown, on: true, ..b.lens }
+            }
             _ => lens::Lens { on: false, ..b.lens },
         };
         if next == b.lens {
@@ -1123,18 +1129,19 @@ impl Host {
         }
         let turned = next.on != b.lens.on;
         b.lens = next;
-        if turned {
-            unsafe {
-                SetTimer(Some(b.hwnd), TIMER_LENS, lens::FRAME_MS, None);
-            }
+        if turned && next.on {
             // Come in over a gap between buttons, no part armed the leave
             // message: without it the dock stayed swollen against the
             // windows above it (#37) and kept a stale highlight.
-            if next.on {
-                track_leave(b.hwnd, TME_LEAVE);
+            track_leave(b.hwnd, TME_LEAVE);
+        }
+        if b.lens.step(self.cfg.speed.pace()).is_some() {
+            // A frame is pending (growing, shrinking, or gliding to a moved
+            // pointer): the timer paints it.
+            unsafe {
+                SetTimer(Some(b.hwnd), TIMER_LENS, lens::FRAME_MS, None);
             }
-        } else if next.step(self.cfg.speed.pace()).is_none() {
-            // Still coming in, the timer paints it.
+        } else {
             self.bars[i].repaint(&self.dev, &self.text, &self.theme);
         }
     }
