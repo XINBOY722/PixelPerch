@@ -690,7 +690,7 @@ impl Host {
     /// icon can be hidden without losing Settings, Pause, Restart and Quit.
     pub(super) fn dock_menu(&mut self, i: usize, x: i32, y: i32) {
         let hides = self.cfg.hiding() != BarHide::Off;
-        let update = false; // No updater in the dock-only build.
+        let update = crate::update::ready();
         let items = dock_lines(super::paused(), hides, super::enabled(), update)
             .into_iter()
             .map(|l| MenuItem::item(tr(l.label()).into(), l.glyph(), None, l == DockLine::Update, l.cmd()))

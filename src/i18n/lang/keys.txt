@@ -25,6 +25,8 @@ Card icon gap
 Card icon size
 Card padding
 Card width
+Check for new versions of PixelPerch
+Check now
 Clipboard
 Clock on the dock
 Close all windows
@@ -39,6 +41,7 @@ Compact padding
 Compact width
 Corner radius of the compact bubble (half its height is a pill)
 Corner radius of the full card
+Couldn't check for updates
 Counts an app's new notifications on its icon
 Data folder
 Desktop PCs only
@@ -79,6 +82,7 @@ Left
 Length
 Light
 Line on Show desktop
+Looking for updates
 Lower shows more of what is behind the dock
 Main screen
 Message bubbles at the screen edge
@@ -95,6 +99,7 @@ Network on the dock
 Network speed always shown
 Never
 New message
+New versions are offered in the dock and tray menus
 Normal
 Not connected
 Not supported on this Windows build
@@ -136,6 +141,7 @@ Quick settings
 Quick settings button
 Quit
 Recent
+Release check
 Rename the exe to pixelperch.exe, then try again
 Restart
 Right
@@ -198,6 +204,10 @@ Turn auto-hide on
 Unpin from taskbar
 Unread badges
 Untitled window
+Up to date
+Update available
+Update checks are off
+Updates
 Use PixelPerch's taskbar
 Violet
 Volume

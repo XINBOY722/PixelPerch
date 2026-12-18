@@ -28,6 +28,8 @@ pub enum Control {
     /// Apps that only play a sound for a new message (`sound_apps`), picked
     /// from a few common ones with checkable chips.
     SoundApps,
+    /// Release check state and a button to check now.
+    UpdateStatus,
 }
 
 /// The programs offered as sound-reminder chips: what the chip says, and
@@ -66,7 +68,7 @@ impl Control {
 
     /// Shows more than one line of things, so it has a card to itself.
     pub fn is_block(&self) -> bool {
-        matches!(self, Control::Themes | Control::DataFolder | Control::Language | Control::NotificationAccess | Control::SoundApps)
+        matches!(self, Control::Themes | Control::DataFolder | Control::Language | Control::NotificationAccess | Control::SoundApps | Control::UpdateStatus)
     }
 }
 
@@ -120,6 +122,8 @@ pub fn pages() -> Vec<Page> {
             rows: vec![
                 row(k!("Start with Windows"), k!("Open PixelPerch when you sign in"), toggle("general", "start_with_windows", |c| c.general.start_with_windows)),
                 row(k!("Show tray icon"), k!("The icon whose menu has Settings and Quit"), toggle("general", "show_tray_icon", |c| c.general.show_tray_icon)),
+                row(k!("Updates"), k!("Check for new versions of PixelPerch"), toggle("general", "updates", |c| c.general.updates)),
+                row(k!("Release check"), k!("New versions are offered in the dock and tray menus"), Control::UpdateStatus),
                 row(k!("Language"), k!("Of the words in the dock and Settings"), Control::Language),
             ],
         },

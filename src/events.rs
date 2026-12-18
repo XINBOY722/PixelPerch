@@ -40,6 +40,8 @@ pub const WM_APP_RESTART: u32 = WM_APP + 15;
 #[derive(Debug)]
 pub enum AppEvent {
     ConfigChanged,
+    /// Where the update check stands; from the looking thread.
+    Update(crate::update::Status),
     /// A bar along a screen edge took, moved or gave back its space.
     WorkArea,
     /// config.toml failed to parse; the last good config stays active.
