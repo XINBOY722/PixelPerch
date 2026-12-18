@@ -17,7 +17,7 @@ use std::f32::consts::FRAC_PI_2;
 use windows::Foundation::Numerics::Vector2;
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::Graphics::Direct2D::ID2D1Bitmap1;
-use windows::Win32::Graphics::Dwm::{DWMWA_USE_HOSTBACKDROPBRUSH, DwmSetWindowAttribute};
+use windows::Win32::Graphics::Dwm::{DWMWA_EXCLUDED_FROM_PEEK, DWMWA_USE_HOSTBACKDROPBRUSH, DwmSetWindowAttribute};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::WindowsAndMessaging::{
     CS_DBLCLKS, CreateWindowExW, DefWindowProcW, DestroyWindow, HWND_TOPMOST, IDC_ARROW, LoadCursorW, MA_NOACTIVATE,
@@ -336,6 +336,10 @@ fn create_window(r: RectI) -> Result<HWND> {
             (&on as *const BOOL).cast(),
             size_of::<BOOL>() as u32,
         );
+        // Keep the dock visible while Aero Peek is on (thumbnails hovered):
+        // otherwise it would turn to glass with the rest of the desktop and
+        // you couldn't tell it is still under the pointer.
+        let _ = DwmSetWindowAttribute(hwnd, DWMWA_EXCLUDED_FROM_PEEK, (&on as *const BOOL).cast(), size_of::<BOOL>() as u32);
         Ok(hwnd)
     }
 }
