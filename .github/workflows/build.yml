@@ -32,7 +32,7 @@ jobs:
         run: cargo build --release --locked
 
       - name: Test
-        run: cargo test --release --locked update::
+        run: "cargo test --release --locked update::"
 
       - name: Read version
         shell: pwsh
