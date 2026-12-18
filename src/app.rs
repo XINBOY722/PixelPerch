@@ -93,6 +93,9 @@ impl App {
         // Feed the dock's active-window highlight.
         foreground::start(hwnd);
 
+        // Apply the sign-in switch once at startup: the Store copy enables
+        // its manifest task, the external copy writes the HKCU Run key.
+        crate::store::start_with_windows(cfg.general.start_with_windows);
         let mut app = App {
             cfg: ConfigHolder { current: cfg },
             config_text: read_config_text(),
@@ -160,10 +163,14 @@ impl App {
         if text == self.config_text {
             return;
         }
+        let was_startup = self.cfg.current.general.start_with_windows;
         self.config_text = text;
         if let Err(e) = self.cfg.reload(&self.config_text) {
             self.on_event(AppEvent::ConfigError(e));
             return;
+        }
+        if self.cfg.current.general.start_with_windows != was_startup {
+            crate::store::start_with_windows(self.cfg.current.general.start_with_windows);
         }
         // No forcing here: the Settings window and the tray are allowed to
         // turn `taskbar.enabled` off at runtime, and the reload must keep
