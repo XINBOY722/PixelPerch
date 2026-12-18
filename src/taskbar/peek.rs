@@ -3,7 +3,7 @@
 //! close button. The popup never takes focus; the host opens it when the
 //! pointer rests on a button and closes it once the pointer has left both.
 
-use std::sync::Once;
+use std::sync::{Once, OnceLock};
 
 use windows::Foundation::Numerics::Vector2;
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
@@ -12,13 +12,13 @@ use windows::Win32::Graphics::Dwm::{
     DWMWA_USE_HOSTBACKDROPBRUSH, DwmQueryThumbnailSourceSize, DwmRegisterThumbnail, DwmSetWindowAttribute, DwmUnregisterThumbnail,
     DwmUpdateThumbnailProperties,
 };
-use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DestroyWindow, GWL_EXSTYLE, GetWindowLongPtrW, HWND_NOTOPMOST, HWND_TOPMOST, IDC_ARROW, IsIconic, IsWindow,
-    LoadCursorW, MA_NOACTIVATE, RegisterClassExW, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW, SetWindowPos, WM_MOUSEACTIVATE,
-    WNDCLASSEXW, WS_EX_NOACTIVATE, WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+    CreateWindowExW, DefWindowProcW, DestroyWindow, HWND_TOPMOST, IDC_ARROW, LoadCursorW, MA_NOACTIVATE, RegisterClassExW, SWP_NOACTIVATE,
+    SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW, SetWindowPos, WM_MOUSEACTIVATE, WNDCLASSEXW, WS_EX_NOACTIVATE, WS_EX_NOREDIRECTIONBITMAP,
+    WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
 };
-use windows::core::{BOOL, PCWSTR, Result, w};
+use windows::core::{BOOL, PCSTR, PCWSTR, Result, w};
 
 use super::geometry::{self, Side};
 use crate::config::{Rgba, Theme};
@@ -181,9 +181,9 @@ pub struct Peek {
     pub tracking: bool,
     /// Looks in a row that found the pointer elsewhere.
     pub away: u32,
-    /// The window floated to the front while hovering a thumbnail, and its
-    /// original topmost flag, so it can be put back when the pointer leaves.
-    floated: Option<(HWND, bool)>,
+    /// The window shown through Aero Peek while hovering its thumbnail
+    /// (Windows' own effect; the window's state is never changed).
+    peeking: Option<HWND>,
     cards: Vec<Card>,
     visual: IslandVisual,
     scale: f32,
@@ -243,7 +243,7 @@ impl Peek {
             hover: None,
             tracking: false,
             away: 0,
-            floated: None,
+            peeking: None,
             cards,
             visual,
             scale: s,
@@ -294,18 +294,19 @@ impl Peek {
         hit(&self.cards, x as f32 / self.scale, y as f32 / self.scale)
     }
 
-    /// Lights up the card under the pointer and floats that window to the
-    /// front — the part of Windows' Aero Peek that shows the real window while
-    /// you rest on its thumbnail, without stealing focus. Moving off puts it
-    /// back where it was. (Windows removed the API that also fades the other
-    /// windows, so only the float-to-front part is reproduced here.)
+    /// Lights up the card under the pointer and shows that window through
+    /// Windows' own Aero Peek — the same effect the real taskbar gives as you
+    /// rest on a thumbnail: the other windows turn to glass and this one shows
+    /// its live content. The window is never restored, raised or activated;
+    /// a minimised window stays minimised (Aero Peek shows it all the same),
+    /// and moving off puts everything back as it was.
     pub fn show_hover(&mut self, theme: &Theme) {
         let target = match self.hover {
-            Some(PeekHit::Open(i)) => self.windows.get(i).copied(),
-            // Hovering the close button should not preview the window.
+            Some(PeekHit::Open(i)) => self.windows.get(i).copied().map(|h| HWND(h as *mut _)),
+            // Hovering the close button should not peek the window.
             _ => None,
         };
-        self.float_window(target);
+        self.set_peek(target);
 
         let r = match self.hover {
             Some(PeekHit::Open(i)) => self.cards.get(i).map(|c| c.rect),
@@ -320,52 +321,44 @@ impl Peek {
         }
     }
 
-    /// Float `hwnd` above the others without activating it. Minimised or dead
-    /// windows are skipped — there is nothing to show for them.
-    fn float_window(&mut self, hwnd: Option<isize>) {
-        // Put a previously floated window back first, unless it's the same
-        // one (then leave it alone).
-        if let Some((old, was_top)) = self.floated.take() {
-            if hwnd == Some(old.0 as isize) {
-                self.floated = Some((old, was_top));
-                return;
-            }
-            restore_z(old, was_top);
+    /// Turns Aero Peek on for `target` (a thumbnail's window), or off with
+    /// `None`. Calling it again with the same target does nothing, so moving
+    /// from card to card only switches when the window actually changes.
+    fn set_peek(&mut self, target: Option<HWND>) {
+        if self.peeking == target {
+            return;
         }
-        let Some(h) = hwnd else { return };
-        let h = HWND(h as *mut _);
-        unsafe {
-            if !IsWindow(Some(h)).as_bool() || IsIconic(h).as_bool() {
-                return;
-            }
-            let was_top = (GetWindowLongPtrW(h, GWL_EXSTYLE) as u32 & WS_EX_TOPMOST.0) != 0;
-            let _ = SetWindowPos(h, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
-            self.floated = Some((h, was_top));
+        if let Some(prev) = self.peeking.take() {
+            live_preview(false, prev, self.hwnd);
         }
-    }
-
-    /// Undo a float when the previews close.
-    fn restore_float(&mut self) {
-        if let Some((h, was_top)) = self.floated.take() {
-            restore_z(h, was_top);
+        if let Some(h) = target
+            && live_preview(true, h, self.hwnd)
+        {
+            self.peeking = Some(h);
         }
     }
 }
 
-/// Put `h` back in its original z-order layer.
-fn restore_z(h: HWND, was_top: bool) {
-    unsafe {
-        if !IsWindow(Some(h)).as_bool() {
-            return;
-        }
-        let insert = if was_top { HWND_TOPMOST } else { HWND_NOTOPMOST };
-        let _ = SetWindowPos(h, Some(insert), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
-    }
+/// `DwmActivateLivePreview`, which dwmapi exports by ordinal only (#113):
+/// Windows' own Aero Peek. `on` 1 enters it for `target`, 0 leaves; type 3
+/// means a window, 1 the desktop. Windows 10 added the fifth argument — 0
+/// there works on 10 and 11.
+type LivePreview = unsafe extern "system" fn(i32, HWND, HWND, u32, usize) -> i32;
+
+fn live_preview(on: bool, target: HWND, sender: HWND) -> bool {
+    static FN: OnceLock<Option<LivePreview>> = OnceLock::new();
+    let f = FN.get_or_init(|| unsafe {
+        let module = GetModuleHandleW(w!("dwmapi.dll")).ok()?;
+        let proc = GetProcAddress(module, PCSTR(113 as *const u8))?;
+        Some(std::mem::transmute::<unsafe extern "system" fn() -> isize, LivePreview>(proc))
+    });
+    let Some(f) = f else { return false };
+    unsafe { f(if on { 1 } else { 0 }, target, sender, 3, 0) >= 0 }
 }
 
 impl Drop for Peek {
     fn drop(&mut self) {
-        self.restore_float();
+        self.set_peek(None);
         self.thumbs.clear();
         unsafe {
             let _ = DestroyWindow(self.hwnd);
