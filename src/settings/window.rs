@@ -100,6 +100,7 @@ enum Hit {
     OpenConfig,
     EnableNotifications,
     OpenNotificationSettings,
+    CheckUpdate,
     /// A sound-reminder chip: the program's file name.
     SoundApp(&'static str),
 }
@@ -541,6 +542,7 @@ impl Win {
                 }
             }
             Hit::OpenNotificationSettings => shell_open("ms-settings:privacy-notifications"),
+            Hit::CheckUpdate => crate::update::check_now(),
             Hit::SoundApp(file) => {
                 let mut list = self.view.cfg.notifications.sound_apps.clone();
                 if let Some(i) = list.iter().position(|a| a.eq_ignore_ascii_case(file)) {
@@ -784,7 +786,30 @@ impl View {
             Control::Language => self.draw_languages(p, r, hits),
             Control::NotificationAccess => self.draw_notification_access(p, r, hits),
             Control::SoundApps => self.draw_sound_apps(p, r, hits),
+            Control::UpdateStatus => self.draw_updates(p, r, hits),
         }
+    }
+
+    /// The release-check state, with a button to look now.
+    fn draw_updates(&self, p: &mut Painter, r: RectF, hits: &mut Vec<(RectF, Hit)>) {
+        let title = TextStyle { size: 14.0, color: WHITE, ..TextStyle::default() };
+        p.text(tr("Release check"), RectF { x: r.x + INSET, y: r.y + 12.0, w: r.w - 2.0 * INSET, h: 20.0 }, &title);
+        let d = TextStyle { size: 12.0, color: faint(0xA8), ellipsis: false, ..TextStyle::default() };
+        p.text(tr("New versions are offered in the dock and tray menus"), RectF { x: r.x + INSET, y: r.y + 34.0, w: r.w - 2.0 * INSET, h: 18.0 }, &d);
+        let label = tr("Check now");
+        let measure = TextStyle { size: 13.0, ..TextStyle::default() };
+        let bw = p.text_width(label, &measure).ceil() + 32.0;
+        let b = widgets::button(p, &self.ptr, r.x + r.w - INSET - bw, r.y + 66.0, label);
+        hits.push((b, Hit::CheckUpdate));
+        let words = match crate::update::status() {
+            crate::update::Status::Unknown => tr("Update checks are off"),
+            crate::update::Status::Looking => tr("Looking for updates"),
+            crate::update::Status::Latest => tr("Up to date"),
+            crate::update::Status::Ready(_) => tr("Update available"),
+            crate::update::Status::Trouble => tr("Couldn't check for updates"),
+        };
+        let st = TextStyle { size: 12.0, color: faint(0xD0), ..TextStyle::default() };
+        p.text(words, RectF { x: r.x + INSET, y: r.y + 66.0, w: b.x - r.x - 2.0 * INSET, h: 30.0 }, &st);
     }
 
     /// The row's name, and what it does under it; a block's sit at its top.
@@ -1066,6 +1091,7 @@ fn row_height(r: &Row, w: f32, cfg: &Config) -> f32 {
         Control::Language => language_height(w),
         Control::NotificationAccess => 126.0,
         Control::SoundApps => sound_apps_height(w),
+        Control::UpdateStatus => 104.0,
         _ if r.desc.is_empty() => ROW_H,
         _ => ROW_DESC_H,
     }

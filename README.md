@@ -5,8 +5,8 @@ version of PixelPerch: on screen it shows **only the dock**, plus one small
 **notification bubble** that slides in from the top or bottom edge when a new
 Windows notification arrives. The Dynamic-Island notch and all of its tabs
 (music, calendar, search, notes, to-do, widgets, wallpapers, tools, shelf,
-screen time, clipboard, task manager, Quick Controls), the settings panels,
-the file preview, the installer and the updater have all been removed. A small
+screen time, clipboard, task manager, Quick Controls), the settings panels and the file preview have all been removed; the installer
+was removed too and a small restart-based updater is back. A small
 **Settings window** is kept so the dock, the notification bubble and the
 general options can still be configured — see below.
 
@@ -170,6 +170,8 @@ the defaults. Only `taskbar.*`, `theme`, `themes`, `general.*` and
   bubble window (`toast.rs`).
 - `src/setup.rs` — the one-time notification setup: patch the exe's manifest,
   trust the package certificate, register the sparse package.
+- `src/update/` — release checks, signature verification and the helper that
+  swaps the exe (the update shows up in the dock/tray menu and Settings).
 - `src/{config,controls,events,layout,log,monitors,net,render,support,taskmgr,ui,window}/` —
   the small shared pieces the dock depends on.
 - `package/` — the signed sparse package (msix, certificate, manifest, logos)
@@ -191,21 +193,22 @@ icon) into that exe. Copy the exe together with a `data\` folder next to it;
 
 GitHub builds the exe automatically with `.github/workflows/build.yml`:
 
-- Every push to `main` (and every PR) runs `cargo build --release --locked` on
-  `windows-latest` and uploads `PixelPerch-Dock-windows-x64.zip` (exe + README
-  + LICENSE) as a build **artifact** — download it from the run's *Artifacts*
-  section at `https://github.com/XINBOY722/PixelPerch/actions`.
-- Run it by hand with **Actions → Build Windows EXE → Run workflow**.
-- To publish a proper **Release** with the zip attached, tag the commit:
-
-      git tag v1.3.0-dock
-      git push origin v1.3.0-dock
-
-  A `v*` tag triggers the same build plus a generated release note and the zip
-  as a downloadable asset.
+- `dev` is the development branch: pushes and PRs build and test, and upload
+  `PixelPerch-Dock-windows-x64.zip` (exe + README + LICENSE) as a build
+  **artifact** — download it from the run's *Artifacts* section at
+  `https://github.com/XINBOY722/PixelPerch/actions`.
+- Merge `dev` into `release` to publish. That build also signs `update.json`
+  with the private key in the repository's `PIXELPERCH_UPDATE_KEY` secret and
+  attaches the zip, the plain exe and `update.json` to a new Release, tagged
+  `v<version>` (from `Cargo.toml`). A pushed `v*` tag publishes the same way.
+- Running copies check that feed every ten minutes (when `general.updates` is
+  on, the default). A signed, newer version appears as **Install update** in
+  the dock/tray menu and as a state card in **Settings → General**. Installing
+  downloads the exe, checks its signature and hash, and a separate helper
+  waits for the app to exit before replacing it and starting the new copy.
 
 Workflow permissions require `contents: write` (set in the workflow file); the
-repo must allow GitHub Actions to create releases for the tag path.
+repo must allow GitHub Actions to create releases.
 
 ## License
 

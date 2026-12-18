@@ -17,6 +17,7 @@ use crate::notifications::listener::Listener;
 use crate::popups::sources::AudioWatch;
 use crate::render::device::RenderDevice;
 use crate::taskbar;
+use crate::update;
 use crate::window::tray::{Tray, TrayCommand};
 use crate::window::{foreground, overlay};
 
@@ -84,6 +85,9 @@ impl App {
 
         // Watch config.toml for edits; the dock re-syncs on reload.
         config::watch::spawn(config::data_dir(), tx.clone());
+        // A backup from a finished update can go; then look for releases.
+        update::finish();
+        update::sync(cfg.general.updates, &tx);
         // Feed the dock's notification badges when Windows allows it.
         let notifications: Option<Listener> = Listener::start(tx.clone()).into();
         // Feed the dock's volume and mic buttons.
@@ -137,6 +141,10 @@ impl App {
         taskbar::on_event(&e);
         match e {
             AppEvent::ConfigChanged => self.reload_config(),
+            AppEvent::Update(status) => {
+                update::note(status);
+                crate::settings::window::reread();
+            }
             AppEvent::Run(cmd) => self.run_tray(cmd),
             AppEvent::Notifications(items) => crate::notifications::toast::on_notifications(&items, &self.cfg.current),
             AppEvent::NotificationAccess(ok) => crate::notifications::set_access(ok),
@@ -164,6 +172,7 @@ impl App {
             return;
         }
         let was_startup = self.cfg.current.general.start_with_windows;
+        let was_updates = self.cfg.current.general.updates;
         self.config_text = text;
         if let Err(e) = self.cfg.reload(&self.config_text) {
             self.on_event(AppEvent::ConfigError(e));
@@ -171,6 +180,9 @@ impl App {
         }
         if self.cfg.current.general.start_with_windows != was_startup {
             crate::store::start_with_windows(self.cfg.current.general.start_with_windows);
+        }
+        if self.cfg.current.general.updates != was_updates {
+            update::sync(self.cfg.current.general.updates, &self.tx);
         }
         // No forcing here: the Settings window and the tray are allowed to
         // turn `taskbar.enabled` off at runtime, and the reload must keep
@@ -209,8 +221,12 @@ impl App {
                 Err(e) => log::debug(&format!("taskbar off failed: {e}")),
             },
             TrayCommand::OpenSettings => self.open_settings(),
-            // Pause/Update belong to the island / updater, which aren't in this build.
-            TrayCommand::TogglePause | TrayCommand::Update => {}
+            TrayCommand::TogglePause => {}
+            TrayCommand::Update => match update::install() {
+                // The helper waits for us to exit and then swaps the exe.
+                Ok(()) => self.quit(),
+                Err(e) => log::debug(&format!("update: {e}")),
+            },
         }
     }
 
@@ -221,7 +237,7 @@ impl App {
     /// The tray icon's menu, at the cursor.
     fn show_app_menu(&mut self) {
         let dark = crate::window::tray::wants_dark_menu(self.cfg.current.active_theme());
-        if let Some(cmd) = self.tray.show_menu(false, taskbar::enabled(), false, dark) {
+        if let Some(cmd) = self.tray.show_menu(false, taskbar::enabled(), update::ready(), dark) {
             self.run_tray(cmd);
         }
     }

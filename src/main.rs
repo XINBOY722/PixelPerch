@@ -22,6 +22,7 @@ mod support;
 mod taskbar;
 mod taskmgr;
 mod ui;
+mod update;
 mod window;
 
 use windows::Win32::Foundation::{ERROR_ALREADY_EXISTS, GetLastError, LPARAM, WPARAM};
@@ -64,6 +65,12 @@ fn run() -> Result<()> {
     // notification package's certificate. Not a second instance of the app.
     if let Some(on) = setup::job(&args[1.min(args.len())..]) {
         std::process::exit(setup::run(on));
+    }
+    // `pixelperch.exe --apply-update <dir> <exe> <version> <sha256>`: the
+    // small helper that replaces the app after it has exited. Must come
+    // before the single-instance check.
+    if let Some(code) = update::job(&args) {
+        std::process::exit(code);
     }
     let settings = args.iter().any(|a| a == "--settings");
     // The words' language.
