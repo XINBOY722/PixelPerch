@@ -13,6 +13,11 @@ const MAX_SHOWN: usize = 99;
 pub struct Badges {
     /// Notification id to (lowercase app id, already seen).
     items: HashMap<u32, (String, bool)>,
+    /// Apps that never raise a Windows notification (WeChat and friends)
+    /// only make a sound for a new message. Each sound heard while the app
+    /// was in the background is counted here, keyed by its lowercase exe
+    /// path, and cleared when the app is brought to the front.
+    sounds: HashMap<String, usize>,
 }
 
 impl Badges {
@@ -27,6 +32,14 @@ impl Badges {
         self.items = next;
     }
 
+    /// A background app's message sound was heard: one more unread message.
+    pub fn add_sound(&mut self, exe: &str) {
+        if exe.is_empty() {
+            return;
+        }
+        *self.sounds.entry(exe.to_lowercase()).or_insert(0) += 1;
+    }
+
     /// The app with these ids (lower case) is in front: all of its are seen.
     pub fn saw(&mut self, app_ids: &[String]) {
         for (app, seen) in self.items.values_mut() {
@@ -34,10 +47,16 @@ impl Badges {
                 *seen = true;
             }
         }
+        // Reaching the app also clears its sound-based unread count.
+        for id in app_ids {
+            self.sounds.remove(id);
+        }
     }
 
     pub fn count(&self, app_ids: &[String]) -> usize {
-        self.items.values().filter(|(app, seen)| !*seen && app_ids.contains(app)).count()
+        let notes = self.items.values().filter(|(app, seen)| !*seen && app_ids.contains(app)).count();
+        let sounds: usize = self.sounds.iter().filter(|(app, _)| app_ids.contains(app)).map(|(_, n)| *n).sum();
+        notes + sounds
     }
 }
 
@@ -71,6 +90,25 @@ mod tests {
         assert_eq!(b.count(&chat), 1);
         b.update(&[]);
         assert_eq!(b.count(&chat), 0);
+    }
+
+    #[test]
+    fn message_sounds_count_by_exe_and_clear_when_seen() {
+        let mut b = Badges::default();
+        let wx = [r"d:\tools\wechat\weixin\weixin.exe".to_string()];
+        assert_eq!(b.count(&wx), 0); // nothing at startup
+        b.add_sound(r"D:\tools\wechat\Weixin\Weixin.exe");
+        b.add_sound(r"D:\tools\wechat\Weixin\Weixin.exe");
+        assert_eq!(b.count(&wx), 2);
+        // A different app's sound doesn't leak onto WeChat.
+        b.add_sound(r"C:\Apps\QQ.exe");
+        assert_eq!(b.count(&wx), 2);
+        // Bringing WeChat forward clears its count, not QQ's.
+        b.saw(&wx);
+        assert_eq!(b.count(&wx), 0);
+        assert_eq!(b.count(&[r"c:\apps\qq.exe".to_string()]), 1);
+        b.add_sound("");
+        assert_eq!(b.count(&wx), 0);
     }
 
     #[test]
