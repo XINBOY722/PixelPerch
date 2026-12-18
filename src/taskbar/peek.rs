@@ -14,9 +14,9 @@ use windows::Win32::Graphics::Dwm::{
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DestroyWindow, HWND_TOPMOST, IDC_ARROW, LoadCursorW, MA_NOACTIVATE, RegisterClassExW, SWP_NOACTIVATE,
-    SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW, SetWindowPos, WM_MOUSEACTIVATE, WNDCLASSEXW, WS_EX_NOACTIVATE, WS_EX_NOREDIRECTIONBITMAP,
-    WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+    CreateWindowExW, DefWindowProcW, DestroyWindow, GWL_EXSTYLE, GetWindowLongPtrW, HWND_NOTOPMOST, HWND_TOPMOST, IDC_ARROW, IsIconic, IsWindow,
+    LoadCursorW, MA_NOACTIVATE, RegisterClassExW, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW, SetWindowPos, WM_MOUSEACTIVATE,
+    WNDCLASSEXW, WS_EX_NOACTIVATE, WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
 };
 use windows::core::{BOOL, PCWSTR, Result, w};
 
@@ -181,6 +181,9 @@ pub struct Peek {
     pub tracking: bool,
     /// Looks in a row that found the pointer elsewhere.
     pub away: u32,
+    /// The window floated to the front while hovering a thumbnail, and its
+    /// original topmost flag, so it can be put back when the pointer leaves.
+    floated: Option<(HWND, bool)>,
     cards: Vec<Card>,
     visual: IslandVisual,
     scale: f32,
@@ -240,6 +243,7 @@ impl Peek {
             hover: None,
             tracking: false,
             away: 0,
+            floated: None,
             cards,
             visual,
             scale: s,
@@ -290,8 +294,19 @@ impl Peek {
         hit(&self.cards, x as f32 / self.scale, y as f32 / self.scale)
     }
 
-    /// Lights up the card, or its close button, under the pointer.
+    /// Lights up the card under the pointer and floats that window to the
+    /// front — the part of Windows' Aero Peek that shows the real window while
+    /// you rest on its thumbnail, without stealing focus. Moving off puts it
+    /// back where it was. (Windows removed the API that also fades the other
+    /// windows, so only the float-to-front part is reproduced here.)
     pub fn show_hover(&mut self, theme: &Theme) {
+        let target = match self.hover {
+            Some(PeekHit::Open(i)) => self.windows.get(i).copied(),
+            // Hovering the close button should not preview the window.
+            _ => None,
+        };
+        self.float_window(target);
+
         let r = match self.hover {
             Some(PeekHit::Open(i)) => self.cards.get(i).map(|c| c.rect),
             Some(PeekHit::Close(i)) => self.cards.get(i).map(|c| c.close),
@@ -304,10 +319,53 @@ impl Peek {
             log::debug(&format!("taskbar preview hover failed: {e}"));
         }
     }
+
+    /// Float `hwnd` above the others without activating it. Minimised or dead
+    /// windows are skipped — there is nothing to show for them.
+    fn float_window(&mut self, hwnd: Option<isize>) {
+        // Put a previously floated window back first, unless it's the same
+        // one (then leave it alone).
+        if let Some((old, was_top)) = self.floated.take() {
+            if hwnd == Some(old.0 as isize) {
+                self.floated = Some((old, was_top));
+                return;
+            }
+            restore_z(old, was_top);
+        }
+        let Some(h) = hwnd else { return };
+        let h = HWND(h as *mut _);
+        unsafe {
+            if !IsWindow(Some(h)).as_bool() || IsIconic(h).as_bool() {
+                return;
+            }
+            let was_top = (GetWindowLongPtrW(h, GWL_EXSTYLE) as u32 & WS_EX_TOPMOST.0) != 0;
+            let _ = SetWindowPos(h, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+            self.floated = Some((h, was_top));
+        }
+    }
+
+    /// Undo a float when the previews close.
+    fn restore_float(&mut self) {
+        if let Some((h, was_top)) = self.floated.take() {
+            restore_z(h, was_top);
+        }
+    }
+}
+
+/// Put `h` back in its original z-order layer.
+fn restore_z(h: HWND, was_top: bool) {
+    unsafe {
+        if !IsWindow(Some(h)).as_bool() {
+            return;
+        }
+        let insert = if was_top { HWND_TOPMOST } else { HWND_NOTOPMOST };
+        let _ = SetWindowPos(h, Some(insert), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+    }
 }
 
 impl Drop for Peek {
     fn drop(&mut self) {
+        self.restore_float();
         self.thumbs.clear();
         unsafe {
             let _ = DestroyWindow(self.hwnd);
